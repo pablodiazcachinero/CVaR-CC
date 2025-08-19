@@ -1,6 +1,6 @@
-# CVaR-CC: CVaR-CC: The CVaR–Chance-Constraint Approach
+# CVaR-CC: The CVaR–Chance-Constraint Approach
 
-This repository contains the code used in the paper:  **"Convex Risk Control with Exact Probabilities: The CVaR–Chance-Constraint Approach"**
+This repository contains the code used in the paper:  **"Convex Risk Control with Exact Probabilities: The CVaR–Chance-Constraint Approach"** (https://e-archivo.uc3m.es/entities/publication/c632e253-ed20-4bc4-b719-673f5fb512e3)
 
 The framework implements several iterative root-finding methodologies to solve chance-constrained optimization problems reformulated via Conditional Value-at-Risk (CVaR).
 
@@ -10,42 +10,93 @@ The framework implements several iterative root-finding methodologies to solve c
 
 The framework is organized into two files:
 
-- **`main.py`** → The entry point (main script). Run this file to execute experiments.  
+- **`main.ipynb`** → The entry point (main script). Run this file to execute experiments.  
 - **`cvarcc_framework.py`** → Core library containing the implementation of the problems and methodologies.  
 
 Both files must be in the **same folder** so that `main_experiments.py` can import the framework correctly.  
 
 ---
 
-## ⚙️ Problems (from the paper)
+## Usage Example: Solving problem 2 using Unit-Slope-AS method
 
-- **prob1**: Linear chance constraint  
-- **prob2**: Quadratic chance constraint  
-- **prob3**: Blending problem chance constraint  
-- **prob4**: Energy storage / reservoir management  
+Edit **`main.py`** to select one problem and one methodology, then run it.
 
----
+```python
+# =================================================
+# main.ipynb
+# Date: 18/08/25
+# Authors: Pablo Diaz-Cachinero and Roberto Mínguez
+# =================================================
 
-## 📐 Methodologies (from the paper)
+# =================================================
+#  This script runs the numerical experiments for the CVaR-CC paper. 
+#  It allows choosing one of the four test problems and one of the 
+#  five methodologies, then iterates over different seeds, probability levels, 
+#  and scenario sizes.
+#
+#  Problems available (from the paper):
+#   - "prob1": Linear chance constraint
+#   - "prob2": Quadratic chance constraint
+#   - "prob3": Blending problem chance constraint
+#   - "prob4": Energy storage / reservoir management problem
+#
+#  Methodologies available (from the paper):
+#   - 1: Unit-Slope
+#   - 2: Secant
+#   - 3: Unit-Slope-AS   
+#   - 4: Secant-AS       
+#   - 5: SAA           
+#
+#  Note: only ONE problem and ONE methodology can be selected at a time.
+#
+#  Parameters:
+#   - seeds     : random seeds for reproducibility
+#   - pf_vals   : values of the probability level p
+#   - ne_vals   : number of scenarios
+#
+#  The results will be saved in a CSV file whose name encodes the 
+#  problem and methodology chosen
+#
+#  CSV output columns:
+#   - method : ID of the solution methodology (1–5)
+#   - problem: Problem instance name ("prob1"–"prob4")
+#   - seed   : Random seed for reproducibility
+#   - pf0    : Target probability level p
+#   - ne     : Number of sampled scenarios
+#   - fobj   : Optimal objective value
+#   - x1, x2 : Decision variables (or aggregated solution components)
+#   - VaR    : Value-at-Risk 
+#   - CVaR   : Conditional Value-at-Risk 
+#   - slope  : Approximate derivative, computed as Δη / Δκ 
+#   - iters  : Number of iterations (n) performed by the method
+#   - time_s : Total runtime (in seconds)
+# =================================================
 
-1. **Unit-Slope** – basic root-finding with slope = 1  
-2. **Secant** – root-finding with secant updates  
-3. **Unit-Slope-AS** – active-set refinement with slope = 1  
-4. **Secant-AS** – active-set refinement with secant updates  
-5. **SAA** – Sample Average Approximation (baseline)  
+%reset -sf
+from cvarcc_framework import make_problem, ExperimentConfig, ExperimentRunner
 
----
+# Select problem and methodology
+problem_name = "prob2"   # "prob1" | "prob2" | "prob3" | "prob4"
+method       = 3         # 1, 2, 3, 4 or 5
 
-## 🔢 Parameters
+# Seeds for reproducibility
+seeds        = [0, 1, 2, 3, 4]
 
-- `seeds`   : random seeds for reproducibility  
-- `pf_vals` : probability levels \(p\)  
-- `ne_vals` : number of sampled scenarios  
+# Probability levels
+pf_vals      = [0.9, 0.95, 0.99]
 
-Each experiment corresponds to a unique combination of seed, probability level, and scenario count.
+# Number of scenarios
+ne_vals      = [1000, 5000, 10000, 50000]
 
----
+# Configuration object: 
+cfg = ExperimentConfig(seeds=seeds, pf_vals=pf_vals, ne_vals=ne_vals, csv_path=f"RESULTS_{problem_name}_method_{method}.csv")
 
-## 📊 Output
+# Build the selected problem
+prob = make_problem(problem_name)
 
-Results are saved in a CSV file whose name encodes the chosen problem and methodology, e.g.:  
+# Create runner and execute experiments
+runner = ExperimentRunner(prob, cfg)
+runner.run(method=method)
+```
+
+
