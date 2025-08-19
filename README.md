@@ -112,4 +112,10 @@ If you find this repository useful, please cite it as:
   }
 ```
 
+## Contact
+
+This repository is under active development.  For questions, feedback, or suggestions, feel free to open an issue on GitHub or reach us directly at:  
+
+- padiazc@est-econ.uc3m.es  
+- rminguez@est-econ.uc3m.es  
 
