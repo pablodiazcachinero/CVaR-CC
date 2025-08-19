@@ -13,7 +13,7 @@ The framework is organized into two files:
 - **`main.ipynb`** → The entry point (main script). Run this file to execute experiments.  
 - **`cvarcc_framework.py`** → Core library containing the implementation of the problems and methodologies.  
 
-Both files must be in the **same folder** so that `main_experiments.py` can import the framework correctly.  
+Both files must be in the **same folder** so that `main.ipynb` can import the framework correctly.  
 
 ---
 
