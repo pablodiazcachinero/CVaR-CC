@@ -99,4 +99,17 @@ runner = ExperimentRunner(prob, cfg)
 runner.run(method=method)
 ```
 
+## Citation
+
+If you find this repository useful, please cite it as:
+
+```latex
+  @misc{diazminguezcvarcc2025,
+    author = {Pablo Diaz-Cachinero and Roberto Mínguez},
+    title = {CVaR-CC: The CVaR–Chance-Constraint Approach},
+    year = {2025},
+    url = {https://github.com/pablodiazcachinero/CVaR-CC}
+  }
+```
+
 
