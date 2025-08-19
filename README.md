@@ -1,6 +1,6 @@
 # CVaR-CC: The CVaR–Chance-Constraint Approach
 
-This repository contains the code used in the paper:  **"Convex Risk Control with Exact Probabilities: The CVaR–Chance-Constraint Approach"** (https://e-archivo.uc3m.es/entities/publication/c632e253-ed20-4bc4-b719-673f5fb512e3)
+This repository contains the code used in the paper:  **"Convex Risk Control with Exact Probabilities: The CVaR–Chance-Constraint Approach"** Link to the prepint: https://e-archivo.uc3m.es/entities/publication/c632e253-ed20-4bc4-b719-673f5fb512e3
 
 The framework implements several iterative root-finding methodologies to solve chance-constrained optimization problems reformulated via Conditional Value-at-Risk (CVaR).
 
@@ -19,7 +19,7 @@ Both files must be in the **same folder** so that `main_experiments.py` can impo
 
 ## Usage Example: Solving problem 2 using Unit-Slope-AS method
 
-Edit **`main.py`** to select one problem and one methodology, then run it.
+Edit **`main.ipynb`** to select one problem and one methodology, then run it.
 
 ```python
 # =================================================
