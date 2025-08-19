@@ -98,6 +98,13 @@ prob = make_problem(problem_name)
 runner = ExperimentRunner(prob, cfg)
 runner.run(method=method)
 ```
+---
+
+## Versions
+
+The experiments were executed using Python 3.12.10 (packaged by conda-forge, main, Apr 10 2025, 22:19:24, Clang 18.1.8), with NumPy 2.2.5, Pyomo 6.9.2, Gurobi 12.0.1, and IPOPT 3.14.17.0.
+
+---
 
 ## Citation
 
@@ -111,6 +118,8 @@ If you find this repository useful, please cite it as:
     url = {https://github.com/pablodiazcachinero/CVaR-CC}
   }
 ```
+
+---
 
 ## Contact
 
