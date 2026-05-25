@@ -1,7 +1,6 @@
 from __future__ import annotations
 from typing import Dict, Tuple, Any, List, Iterable
 import numpy as np
-from dataclasses import dataclass
 
 
 from problems import BaseProblem, _all_indices
