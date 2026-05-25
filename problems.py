@@ -12,7 +12,7 @@ from pyomo.environ import (
     Objective, minimize, value
 )
 
-from .solvers import gurobi_solve, ipopt_solve
+from solvers import gurobi_solve, ipopt_solve
 
 
 # ==========================
@@ -49,13 +49,7 @@ class BaseProblem:
         """
         raise NotImplementedError
 
-    # Common hooks:
-    def x_kappa(self, kappa: float, xref: Dict[str, Any] = None) -> Dict[str, Any]:
-        """
-        Return the solution vector x corresponding to a given kappa value.
-        """
-        raise NotImplementedError
-    
+    # Common hooks:   
     def deterministic_avg(self) -> Dict[str, Any]:
         """
         Solve the deterministic approximation of the problem.

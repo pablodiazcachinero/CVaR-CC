@@ -4,14 +4,14 @@ import numpy as np
 from dataclasses import dataclass
 
 
-from .problems import BaseProblem, _all_indices
-from .solvers import VarCvarLPCache
+from problems import BaseProblem, _all_indices
+from solvers import VarCvarLPCache
 
 # ====================
 # Auxiliar functions
 # ====================
 
-def H(problem: BaseProblem, kappa: float) -> float:
+def H(problem: BaseProblem, kappa: float, pf0: float, omega) -> float:
     """
     Calibration signal equation (7) in the paper. 
     
@@ -20,9 +20,9 @@ def H(problem: BaseProblem, kappa: float) -> float:
     where q_p^S(x_kappa) is the empirical p-quantile of the distribution of g(x_kappa, xi).
     """
 
-    x_kappa = problem.x_kappa(kappa, xref=None) 
+    x_kappa = problem.SolveMaster(omega, kappa, pf0, warm=None)[0]
 
-    return np.quantile(problem.eval_g(x_kappa))
+    return np.quantile(problem.eval_g(x_kappa), pf0, method="higher")
 
 # =============================================================================
 # This part implements the five solution methodologies used in the paper
@@ -37,7 +37,7 @@ def H(problem: BaseProblem, kappa: float) -> float:
 # =============================================================================
 
 # ==========================
-# Methodology 1: Unit-Slope
+# Methodology 1: Unit-Slope TODO: ACTUALIZAR
 # ==========================
 
 def UnitSlopeCVaRCC(problem: BaseProblem, pf0: float) -> Dict[str, Any]:
@@ -83,8 +83,8 @@ def SecantCVaRCC(
         problem: BaseProblem,
         pf0: float,   
         eps: float = 1e-6,
-        kappa_l: float = -1e5,
-        kappa_u: float = 1e5,  
+        kappa_l: float = 1e-2,
+        kappa_u: float = 1e2, 
         tau: float = 0.5,   
     ) -> Dict[str, Any]:
     """
@@ -123,19 +123,18 @@ def SecantCVaRCC(
     varlp = VarCvarLPCache(n_all, pf0)
 
     # Ensure bounds satisfy the condition
-    if H(kappa_l) > 0 or H(kappa_u) <= 0:
+    H_kappa_l = H(problem, kappa_l, pf0, Omega_all)
+    H_kappa_u = H(problem, kappa_u, pf0, Omega_all)
+    if H_kappa_l > 0 or H_kappa_u <= 0:
         raise ValueError("Bounds k_lo and k_hi do not satisfy H(k_lo) > 0 and H(k_hi) <= 0")
 
-    x_safe = problem.x_kappa(kappa_u, xref=None)  # Initialize with the safe solution at kappa_u
+    # x_safe = problem.x_kappa(kappa_l, pf0, Omega_all, warm=None, xref=None)   # Initialize with the safe solution at kappa_l
+    x_safe, _, obj_c, g_c = problem.SolveMaster(Omega_all, kappa_l, pf0, warm)
 
     w_n = kappa_u - kappa_l
     iters = 0
 
-    while w_n > eps:
-
-        H_kappa_l = H(kappa_l)
-        H_kappa_u = H(kappa_u)
-
+    while w_n > eps:# and iters < 100:
         if H_kappa_l != H_kappa_u:
             # Secant update with damping
             kappa_c = kappa_u - H_kappa_u * (kappa_l) / (H_kappa_u - H_kappa_l)  
@@ -145,31 +144,31 @@ def SecantCVaRCC(
         if kappa_c < kappa_l + tau * w_n or kappa_c > kappa_u - tau * w_n:
             kappa_c = (kappa_l + kappa_u) / 2.0
 
-        # TODO: Ver como resolver esto bien
         snap_c, _, obj_c, g_c = problem.SolveMaster(Omega_all, kappa_c, pf0, warm)
-        np.quantile(problem.eval_g(snap_c)) # Obtain the quantile for current solution
+        H_kappa_c = np.quantile(g_c, pf0, method="higher") # Obtain the quantile for current solution
+        # H_kappa_c = H(problem, kappa_c, pf0, Omega_all)
 
         eta_c, cvar_c = varlp.solve(np.asarray(g_c))
 
-        H_kappa_c = H(kappa_c)
 
         if H_kappa_c > 0:
             kappa_u = kappa_c
+            H_kappa_u = H_kappa_c
 
         else:
-            kappa_l = kappa_c
-            # TODO: COMPROBAR QUE ESTO ES LO MISMO QUE EL SNAPSHOT DE LA ITERACIÓN ACTUAL
-            # x_safe = problem.x_kappa(kappa_c, xref=None)  # Update the safe solution with the current snapshot if H(kappa_c) <= 0
             x_safe = snap_c  # Update the safe solution with the current snapshot if H(kappa_c) <= 0
+            kappa_l = kappa_c
+            H_kappa_l = H_kappa_c  # Update H(kappa_l) for the next iteration
 
         iters += 1
+        w_n = kappa_u - kappa_l
 
     rep = problem.report(x_safe, eta_c, cvar_c, obj_c)
     rep.update({"VaR": eta_c, "CVaR": cvar_c, "iters": iters})
     return rep
 
 # ========================================================
-# ActiveSetInnerLoop: Active-Set Inner Loop for Fixed 𝜅
+# ActiveSetInnerLoop: Active-Set Inner Loop for Fixed 𝜅 TODO: ACTUALIZAR
 # ========================================================
 
 def ActiveSetInnerLoop(
@@ -225,7 +224,7 @@ def OuterRootFinding_UnitSlope(problem: BaseProblem, pf0: float) -> Dict[str, An
     return rep
 
 # ==============================
-# Methodology 4: Secant-AS
+# Methodology 4: Secant-AS TODO: ACTUALIZAR
 # ==============================
 
 def OuterRootFinding_Secant(problem: BaseProblem, pf0: float) -> Dict[str, Any]:
@@ -278,7 +277,7 @@ def OuterRootFinding_Secant(problem: BaseProblem, pf0: float) -> Dict[str, Any]:
 
 
 # =============================================
-# Methodology 5: Sample Average Approximation 
+# Methodology 5: Sample Average Approximation TODO: ACTUALIZAR
 # =============================================
 
 def methodology_5_saa(problem: BaseProblem, pf0: float) -> Dict[str, Any]:

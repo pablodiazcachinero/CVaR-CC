@@ -7,8 +7,8 @@ import io
 from dataclasses import dataclass
 from typing import Dict, Any, List
 
-from .problems import BaseProblem, Problem1, Problem2, Problem3, Problem4
-from .methods import UnitSlopeCVaRCC, SecantCVaRCC, OuterRootFinding_UnitSlope, OuterRootFinding_Secant, methodology_5_saa
+from problems import BaseProblem, Problem1, Problem2, Problem3, Problem4
+from methods import UnitSlopeCVaRCC, SecantCVaRCC, OuterRootFinding_UnitSlope, OuterRootFinding_Secant, methodology_5_saa
 
 # ==========================
 # CSV HEADER
