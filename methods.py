@@ -1,16 +1,35 @@
 from __future__ import annotations
 from typing import Dict, Tuple, Any, List, Iterable
 import numpy as np
+from dataclasses import dataclass
 
 
-from .problems import BaseProblem, VarCvarLPCache, _all_indices
+from .problems import BaseProblem, _all_indices
+from .solvers import VarCvarLPCache
+
+# ====================
+# Auxiliar functions
+# ====================
+
+def H(problem: BaseProblem, kappa: float) -> float:
+    """
+    Calibration signal equation (7) in the paper. 
+    
+    H(kappa) = q_p^S(x_kappa),
+
+    where q_p^S(x_kappa) is the empirical p-quantile of the distribution of g(x_kappa, xi).
+    """
+
+    x_kappa = problem.x_kappa(kappa, xref=None) 
+
+    return np.quantile(problem.eval_g(x_kappa))
 
 # =============================================================================
 # This part implements the five solution methodologies used in the paper
 #
 # Methodology:
 # 1. UnitSlopeCVaRCC             -> Methodology 1: Unit-Slope
-# 2. SecantCVaRCC                -> Methodology 2: Secant 
+# 2. SecantCVaRCC                -> Methodology 2: Safeguard Secant 
 # 3. OuterRootFinding_UnitSlope  -> Methodology 3: Unit-Slope-AS
 # 4. OuterRootFinding_Secant     -> Methodology 4: Secant-AS
 # 5. methodology_5_saa           -> Methodology 5: Sample Average Approximation 
@@ -59,103 +78,104 @@ def UnitSlopeCVaRCC(problem: BaseProblem, pf0: float) -> Dict[str, Any]:
 # Methodology 2: Secant
 # ==========================
 
-def H(kappa: float) -> float:
-    ...
 
-def SecantCVaRCC(problem: BaseProblem, pf0: float) -> Dict[str, Any]:
-    eps = 1e-6  # Tolerance
-    tau = 0.5   # Damping factor for secant updates TODO: this can be tuned
-    
-    # Bounds for kappa to prevent divergence
-    k_l = -1e5
-    k_u = 1e5  
+def SecantCVaRCC(
+        problem: BaseProblem,
+        pf0: float,   
+        eps: float = 1e-6,
+        kappa_l: float = -1e5,
+        kappa_u: float = 1e5,  
+        tau: float = 0.5,   
+    ) -> Dict[str, Any]:
+    """
+    Safeguard secant CVaR-CC method (Algorithm 1 in the paper). 
 
-    # Ensure bounds satisfy the condition
-    if H(k_l) > 0 or H(k_u) <= 0:
-        raise ValueError("Bounds k_lo and k_hi do not satisfy H(k_lo) > 0 and H(k_hi) <= 0")
+    Parameters
+    ----------
+    problem : BaseProblem
+        Problem instance to solve.
+    pf0 : float
+        CVaR confidence level (e.g., 0.95).
+    eps : float, optional
+        Tolerance for convergence, by default 1e-6.
+    kappa_l : float, optional
+        Initial lower bound for kappa, by default -1e5.
+    kappa_u : float, optional
+        Initial upper bound for kappa, by default 1e5.
+    tau : float, optional
+        Damping factor for secant updates, by default 0.5.
 
-    # TODO: IMPLEMENT
-    # x_safe = OBTAIN_X_USING_K_l 
+    Returns
+    -------
+    rep : Dict[str, Any]
+        Report dictionary containing solution information, including 
+        OptimalSol, ObjVal, VaR, CVaR, and iteration count.
 
-    w_n = k_u - k_l
-
-    while w_n > eps:
-
-        if H(k_l) != H(k_u):
-            # Secant update with damping
-            k_c = k_u - H(k_u) * (k_u - k_l) / (H(k_u) - H(k_l))  
-        else:
-            k_c = (k_l + k_u) / 2.0 
-
-        if k_c < k_l + tau * w_n or k_c > k_u - tau * w_n:
-            k_c = (k_l + k_u) / 2.0
-
-        # TODO: Ver como resolver esto bien
-        # snap_prev, _, obj_prev, g_prev = problem.SolveMaster(Omega_all, k_prev, pf0, warm)
-        # eta_prev, cvar_prev = varlp.solve(np.asarray(g_prev))
-
-        if H(k_c) > 0:
-            k_u = k_c
-        else:
-            k_l = k_c
-            x_safe = H(k_c)
-
-    return x_safe
-
-    ## PREVIOUS CODE
-
-    eps = 1e-6
-    max_iter = 50
-    phi = (1.0 + 5.0**0.5) / 2.0
-
+    Raises
+    ------
+    ValueError
+        If the initial bounds kappa_l and kappa_u do not satisfy the conditions 
+        H(kappa_l) > 0 and H(kappa_u) <= 0.
+    """
     warm = None 
     Omega_all = _all_indices(problem)
     n_all = len(list(Omega_all))
-    varlp = VarCvarLPCache(n_all, pf0)   
+    varlp = VarCvarLPCache(n_all, pf0)
 
-    k_prev = 0.0
-    snap_prev, _, obj_prev, g_prev = problem.SolveMaster(Omega_all, k_prev, pf0, warm)
-    eta_prev, cvar_prev = varlp.solve(np.asarray(g_prev))
-    
-    # Different initialization rules for k_curr can be tested here.
-    k_curr = -phi * eta_prev
-    # k_curr = -eta_prev
-    # k_curr = -eta_prev/2
-    # etc.
-    snap_curr, _, obj_curr, g_curr = problem.SolveMaster(Omega_all, k_curr, pf0, snap_prev)
-    eta_curr, cvar_curr = varlp.solve(np.asarray(g_curr))
+    # Ensure bounds satisfy the condition
+    if H(kappa_l) > 0 or H(kappa_u) <= 0:
+        raise ValueError("Bounds k_lo and k_hi do not satisfy H(k_lo) > 0 and H(k_hi) <= 0")
 
-    slope = float('nan')
+    x_safe = problem.x_kappa(kappa_u, xref=None)  # Initialize with the safe solution at kappa_u
 
-    for k in range(1, max_iter+1):
-        denom = (k_curr - k_prev)
-        slope = (eta_curr - eta_prev) / denom if abs(denom) > 1e-12 else float('nan')
+    w_n = kappa_u - kappa_l
+    iters = 0
 
-        if abs(eta_curr) <= eps:
-            rep = problem.report(snap_curr, eta_curr, cvar_curr, obj_curr)
-            rep.update({"VaR": eta_curr, "CVaR": cvar_curr, "slope": slope, "iters": k})
-            return rep
+    while w_n > eps:
 
-        k_next = (k_curr - eta_curr/slope) if (isinstance(slope, float) and abs(slope) > 1e-12) else k_curr
-        snap_next, _, obj_next, g_next = problem.SolveMaster(Omega_all, k_next, pf0, snap_curr)
-        eta_next, cvar_next = varlp.solve(np.asarray(g_next))
+        H_kappa_l = H(kappa_l)
+        H_kappa_u = H(kappa_u)
 
-        k_prev, eta_prev = k_curr, eta_curr
-        k_curr, eta_curr = k_next, eta_next
-        obj_curr, cvar_curr = obj_next, cvar_next
-        snap_curr = snap_next
+        if H_kappa_l != H_kappa_u:
+            # Secant update with damping
+            kappa_c = kappa_u - H_kappa_u * (kappa_l) / (H_kappa_u - H_kappa_l)  
+        else:
+            kappa_c = (kappa_l + kappa_u) / 2.0 
 
-    rep = problem.report(snap_curr, eta_curr, cvar_curr, obj_curr)
-    rep.update({"VaR": eta_curr, "CVaR": cvar_curr, "slope": slope, "iters": max_iter})
+        if kappa_c < kappa_l + tau * w_n or kappa_c > kappa_u - tau * w_n:
+            kappa_c = (kappa_l + kappa_u) / 2.0
+
+        # TODO: Ver como resolver esto bien
+        snap_c, _, obj_c, g_c = problem.SolveMaster(Omega_all, kappa_c, pf0, warm)
+        np.quantile(problem.eval_g(snap_c)) # Obtain the quantile for current solution
+
+        eta_c, cvar_c = varlp.solve(np.asarray(g_c))
+
+        H_kappa_c = H(kappa_c)
+
+        if H_kappa_c > 0:
+            kappa_u = kappa_c
+
+        else:
+            kappa_l = kappa_c
+            # TODO: COMPROBAR QUE ESTO ES LO MISMO QUE EL SNAPSHOT DE LA ITERACIÓN ACTUAL
+            # x_safe = problem.x_kappa(kappa_c, xref=None)  # Update the safe solution with the current snapshot if H(kappa_c) <= 0
+            x_safe = snap_c  # Update the safe solution with the current snapshot if H(kappa_c) <= 0
+
+        iters += 1
+
+    rep = problem.report(x_safe, eta_c, cvar_c, obj_c)
+    rep.update({"VaR": eta_c, "CVaR": cvar_c, "iters": iters})
     return rep
 
 # ========================================================
 # ActiveSetInnerLoop: Active-Set Inner Loop for Fixed 𝜅
 # ========================================================
 
-def ActiveSetInnerLoop(problem: BaseProblem, alpha: float, kappa: float,
-                               Omega_init: Iterable[int], warm_init: Dict[str, Any],
-                               eps: float, max_inner: int) -> Tuple[Dict[str, Any], float, float, set, int, np.ndarray, float]:
+def ActiveSetInnerLoop(
+        problem: BaseProblem, alpha: float, kappa: float,
+        Omega_init: Iterable[int], warm_init: Dict[str, Any],
+        eps: float, max_inner: int) -> Tuple[Dict[str, Any], float, float, set, int, np.ndarray, float]:
     Omega = set(Omega_init)
     warm  = dict(warm_init)
     it = 0
