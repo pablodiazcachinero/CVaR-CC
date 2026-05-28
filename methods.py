@@ -179,7 +179,6 @@ def UnitSlopeAcceleration(
         theta_0: float = 1.0,
         theta_min: float = 1e-4,
         warm=None,
-        Omega=None,
     ):
     """
     Apply unit-slope acceleration
@@ -223,8 +222,7 @@ def UnitSlopeAcceleration(
         g values of the new incumbent safe solution if success=True, None otherwise.
     """
 
-    if Omega is None:
-        Omega = _all_indices(problem)
+    Omega = _all_indices(problem)
 
     # If we are already in the frontier, return current safe sol
     if H_kappa_l == 0:
@@ -430,6 +428,42 @@ def OuterRootFinding_UnitSlope(
         theta_0: float = 1.0,
         theta_min: float = 1e-4,
     ) -> Dict[str, Any]:
+    """
+    Solve the CVaR-CC problem using damped unit-slope acceleration with active-set
+
+    Parameters
+    ----------
+    problem : BaseProblem
+        Problem instance to solve.
+    pf0 : float
+        CVaR confidence level (e.g., 0.95).
+    eps : float, optional
+        Error tolerance, by default 1e-6
+    kappa_l : float, optional
+        Current lower bound for kappa., by default 1e-2
+    kappa_u : float, optional
+        Current upper bound for kappa., by default 1e2
+    tau : float, optional
+        Damping factor for secant updates, by default 0.1.
+    theta_0 : float, optional
+        Initial damping, by default 1.0
+    theta_min : float, optional
+        Minimum damping, by default 1e-4
+
+    Returns
+    -------
+    rep : Dict[str, Any]
+        Report dictionary containing solution information, including 
+        OptimalSol, ObjVal, VaR, CVaR, and iteration count.
+
+    Raises
+    ------
+    ValueError
+        If the initial bounds kappa_l and kappa_u do not satisfy the conditions 
+        H(kappa_l) > 0 and H(kappa_u) <= 0.
+    ValueError
+        If damped factor is not in the range (0, 0.5).
+    """
 
     if not (0.0 < tau < 0.5):
         raise ValueError("tau must satisfy 0 < tau < 0.5.")
@@ -549,81 +583,6 @@ def OuterRootFinding_UnitSlope(
 
     return rep
 
-    # max_k = 50
-    # max_inner = 50
-
-    # warm = problem.deterministic_avg()
-    # g0 = problem.eval_g(warm)
-    # eta0, _ = VarCvarLPCache(len(g0), pf0).solve(g0)
-    # Omega = set(np.where(g0 >= eta0 - eps)[0])
-    
-    # # Evaluate lower bound
-    # snap_l, eta_l, obj_l, Omega, _, g_l, cvar_l = ActiveSetInnerLoop(
-    #     problem, pf0, kappa_l, Omega, warm, eps, max_inner
-    # )
-    # H_kappa_l = np.quantile(g_l, pf0, method="higher")
-    # # Evaluate upper bound, warm-starting from lower
-    # snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u = ActiveSetInnerLoop(
-    #     problem, pf0, kappa_u, Omega, snap_l, eps, max_inner
-    # )
-    # H_kappa_u = np.quantile(g_u, pf0, method="higher")
-
-    # if H_kappa_l > 0 or H_kappa_u <= 0:
-    #     raise ValueError("Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u).")
-
-    # # Lower endpoint is the safe solution
-    # x_safe = snap_l
-    # eta_safe = eta_l
-    # cvar_safe = cvar_l
-    # obj_safe = obj_l
-    # g_safe = g_l
-    # theta = theta_0
-
-    # warm = x_safe
-    # iters = 0
-    # eta_hist: List[float] = []
-    # H_hist: List[float] = []
-    # kappa_hist: List[float] = [kappa_l]
-    # slope = float('nan')
-
-    # for k in range(1, max_k+1):
-    #     w_n = kappa_u - kappa_l
-
-    #     if w_n <= eps:
-    #         break
-        
-    #     kappa_c = kappa_l - theta * H_kappa_l
-    #     warm, eta_k, obj_k, Omega, inner_it, g_vec, CVaR = ActiveSetInnerLoop(
-    #         problem, pf0, kappa_c, Omega, warm, eps, max_inner
-    #     )
-    #     H_kappa_c = np.quantile(g_vec, pf0, method="higher")
-    #     H_hist.append(H_kappa_c)
-    #     eta_hist.append(eta_k)
-    #     kappa_hist.append(kappa_c)
-
-    #     if H_kappa_c > 0:
-    #         kappa_u = kappa_c
-    #         H_kappa_u = H_kappa_c
-    #     else:
-    #         x_safe = warm
-    #         eta_safe = eta_k
-    #         cvar_safe = CVaR
-    #         obj_safe = obj_k
-    #         g_safe = g_vec
-
-    #         kappa_l = kappa_c
-    #         H_kappa_l = H_kappa_c
-        
-
-    #     if k >= 2 and abs(kappa_hist[-1]-kappa_hist[-2]) > 1e-12:
-    #         slope = (H_hist[-1]-H_hist[-2])/(kappa_hist[-1]-kappa_hist[-2])
-        
-
-    # rep = problem.report(x_safe, eta_safe, cvar_safe, obj_safe)
-    # rep.update({"VaR": eta_k, "CVaR": CVaR, "slope": slope, "iters": k})
-    # return rep
-
-
 def UnitSlopeAcceleration_AS(
         problem: BaseProblem,
         pf0: float,
@@ -640,6 +599,34 @@ def UnitSlopeAcceleration_AS(
     ):
     """
     Unit-slope acceleration using ActiveSetInnerLoop.
+
+    Parameters
+    ----------
+    problem : BaseProblem
+        Problem instance to solve.
+    pf0 : float
+        CVaR confidence level (e.g., 0.95).
+    kappa_l : float
+        Current lower bound for kappa.
+    kappa_u : float
+        Current upper bound for kappa.
+    H_kappa_l : float
+        Value of H(kappa_l).
+    H_kappa_u : float
+        Value of H(kappa_u).
+    theta_0 : float, optional
+        Initial step size for unit-slope acceleration, by default 1.0.
+    theta_min : float, optional
+        Minimum step size for unit-slope acceleration, by default 1e-4.
+    Omega : Iterable[int]
+        Active set of scenario indices
+    warm : Dict[str, Any]
+        Warm start solution
+    eps : float, optional
+        Tolerance for convergence, by default 1e-6.
+    max_inner : int, optional
+        Maximum iterations for the active-set inner loop, by default 50.
+
 
     Returns
     -------
@@ -757,7 +744,38 @@ def OuterRootFinding_Secant(
     kappa_u: float = 1e2,
     tau: float = 0.1,
     ) -> Dict[str, Any]:
+    """
+    Safeguard secant CVaR-CC method using active set. 
 
+    Parameters
+    ----------
+    problem : BaseProblem
+        Problem instance to solve.
+    pf0 : float
+        CVaR confidence level (e.g., 0.95).
+    eps : float, optional
+        Tolerance for convergence, by default 1e-6.
+    kappa_l : float, optional
+        Initial lower bound for kappa, by default -1e5.
+    kappa_u : float, optional
+        Initial upper bound for kappa, by default 1e5.
+    tau : float, optional
+        Damping factor for secant updates, by default 0.1.
+
+    Returns
+    -------
+    rep : Dict[str, Any]
+        Report dictionary containing solution information, including 
+        OptimalSol, ObjVal, VaR, CVaR, and iteration count.
+
+    Raises
+    ------
+    ValueError
+        If the initial bounds kappa_l and kappa_u do not satisfy the conditions 
+        H(kappa_l) > 0 and H(kappa_u) <= 0.
+    ValueError
+        If damped factor is not in the range (0, 0.5).
+    """
     if not (0.0 < tau < 0.5):
         raise ValueError("tau must satisfy 0 < tau < 0.5.")
     
@@ -784,10 +802,6 @@ def OuterRootFinding_Secant(
 
     if H_kappa_l > 0 or H_kappa_u <= 0:
         raise ValueError("Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u).")
-    
-    # warm, eta_curr, obj_curr, Omega, _, _, CVaR_curr = ActiveSetInnerLoop(
-    #     problem, pf0, kappa_l, Omega, warm, eps, max_inner
-    # )
     
     # Lower endpoint is the safe solution
     x_safe = snap_l
@@ -863,6 +877,22 @@ def OuterRootFinding_Secant(
 # =============================================
 
 def methodology_5_saa(problem: BaseProblem, pf0: float) -> Dict[str, Any]:
+    """
+    Solve the CVaR-CC problem using Sampling Average Approximation
+
+    Parameters
+    ----------
+    problem : BaseProblem
+        Problem instance to solve
+    pf0 : float
+        CVaR confidence level (e.g., 0.95)
+
+    Returns
+    -------
+    rep : Dict[str, Any]
+        Report dictionary containing solution information, including 
+        OptimalSol, ObjVal, VaR, CVaR, and iteration count.
+    """
     res = problem.saa_solve(alpha=pf0)
     out = {
         "fobj": res.get("fobj",""),
