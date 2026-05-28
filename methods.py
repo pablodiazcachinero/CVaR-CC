@@ -226,7 +226,7 @@ def UnitSlopeAcceleration(
     if Omega is None:
         Omega = _all_indices(problem)
 
-    # Si ya estamos exactamente en la frontera, no hace falta acelerar.
+    # If we are already in the frontier, return current safe sol
     if H_kappa_l == 0:
         x_safe, _, obj_safe, g_safe = problem.SolveMaster(
             Omega, kappa_l, pf0, warm
@@ -240,7 +240,7 @@ def UnitSlopeAcceleration(
         # Unit-slope proposal
         kappa_trial = kappa_l - theta * H_kappa_l
 
-        # Debe quedar estrictamente dentro del bracket
+        # Must be inside the bracket
         if kappa_trial <= kappa_l or kappa_trial >= kappa_u:
             kappa_trial = 0.5 * (kappa_l + kappa_u)
 
@@ -248,8 +248,7 @@ def UnitSlopeAcceleration(
         x_trial, _, obj_trial, g_trial = problem.SolveMaster(
             Omega, kappa_trial, pf0, warm
         )
-
-        # Señal empírica H(kappa_trial)
+        # Evaluate calibration signal
         H_trial = np.quantile(g_trial, pf0, method="higher")
 
         if H_trial <= 0:
@@ -269,14 +268,13 @@ def UnitSlopeAcceleration(
             )
 
         else:
-            # Falló: encontramos un punto inseguro más cercano
+            # Unsafe point, update upper bound
             kappa_u = kappa_trial
             H_kappa_u = H_trial
-
-            # Reducir damping
+            # Reduce damping
             theta *= 0.5
 
-    # No se encontró ningún nuevo punto seguro
+    # If there is no safe point
     return (
         False,
         kappa_l,
@@ -433,6 +431,9 @@ def OuterRootFinding_UnitSlope(
         theta_min: float = 1e-4,
     ) -> Dict[str, Any]:
 
+    if not (0.0 < tau < 0.5):
+        raise ValueError("tau must satisfy 0 < tau < 0.5.")
+
     max_k = 50
     max_inner = 50
 
@@ -463,47 +464,286 @@ def OuterRootFinding_UnitSlope(
     g_safe = g_l
     theta = theta_0
 
-    eta_hist: List[float] = []
-    H_hist: List[float] = []
-    kappa_hist: List[float] = [kappa_l]
-    slope = float('nan')
-
-    for k in range(1, max_k+1):
-        w_n = kappa_u - kappa_l
-
-        if w_n <= eps:
-            break
-        
-        kappa_c = kappa_l - theta * H_kappa_l
-        warm, eta_k, obj_k, Omega, inner_it, g_vec, CVaR = ActiveSetInnerLoop(
-            problem, pf0, kappa_c, Omega, warm, eps, max_inner
+    warm = x_safe
+    iters = 0
+    
+    w_n = kappa_u - kappa_l
+    while w_n > eps and iters < max_k:
+        (
+            success,
+            kappa_l,
+            kappa_u,
+            H_kappa_l,
+            H_kappa_u,
+            x_new,
+            obj_new,
+            g_new,
+            eta_new,
+            cvar_new,
+            Omega,
+            warm,
+        ) = UnitSlopeAcceleration_AS(
+            problem=problem,
+            pf0=pf0,
+            kappa_l=kappa_l,
+            kappa_u=kappa_u,
+            H_kappa_l=H_kappa_l,
+            H_kappa_u=H_kappa_u,
+            Omega=Omega,
+            warm=warm,
+            eps=eps,
+            max_inner=max_inner,
+            theta_0=theta_0,
+            theta_min=theta_min,
         )
-        H_kappa_c = np.quantile(g_vec, pf0, method="higher")
-        H_hist.append(H_kappa_c)
-        eta_hist.append(eta_k)
-        kappa_hist.append(kappa_c)
 
-        if H_kappa_c > 0:
-            kappa_u = kappa_c
-            H_kappa_u = H_kappa_c
+        iters += 1
+
+        if success:
+            x_safe = x_new
+            obj_safe = obj_new
+            g_safe = g_new
+            eta_safe = eta_new
+            cvar_safe = cvar_new
+            warm = x_safe
+
+            if abs(H_kappa_l) <= eps:
+                break
+
+            continue
+
         else:
-            x_safe = warm
-            eta_safe = eta_k
-            cvar_safe = CVaR
-            obj_safe = obj_k
-            g_safe = g_vec
+            # If unit-slope fails, fall back to active-set secant.
+            break
+    # Optional fallback to your active-set secant method.
+    if (kappa_u - kappa_l) > eps and abs(H_kappa_l) > eps:
+        rep = OuterRootFinding_Secant(
+            problem=problem,
+            pf0=pf0,
+            eps=eps,
+            kappa_l=kappa_l,
+            kappa_u=kappa_u,
+            tau=tau,
+        )
 
-            kappa_l = kappa_c
-            H_kappa_l = H_kappa_c
-        
+        rep.update({
+            "unit_iters": iters,
+            "method": "unit-slope active-set + secant active-set",
+        })
 
-        if k >= 2 and abs(kappa_hist[-1]-kappa_hist[-2]) > 1e-12:
-            slope = (H_hist[-1]-H_hist[-2])/(kappa_hist[-1]-kappa_hist[-2])
-        
+        return rep
 
     rep = problem.report(x_safe, eta_safe, cvar_safe, obj_safe)
-    rep.update({"VaR": eta_k, "CVaR": CVaR, "slope": slope, "iters": k})
+
+    rep.update({
+        "VaR": eta_safe,
+        "CVaR": cvar_safe,
+        "H": H_kappa_l,
+        "kappa": kappa_l,
+        "kappa_u": kappa_u,
+        "kappa_width": kappa_u - kappa_l,
+        "unit_iters": iters,
+        "active_set_size": len(Omega),
+        "method": "unit-slope active-set",
+    })
+
     return rep
+
+    # max_k = 50
+    # max_inner = 50
+
+    # warm = problem.deterministic_avg()
+    # g0 = problem.eval_g(warm)
+    # eta0, _ = VarCvarLPCache(len(g0), pf0).solve(g0)
+    # Omega = set(np.where(g0 >= eta0 - eps)[0])
+    
+    # # Evaluate lower bound
+    # snap_l, eta_l, obj_l, Omega, _, g_l, cvar_l = ActiveSetInnerLoop(
+    #     problem, pf0, kappa_l, Omega, warm, eps, max_inner
+    # )
+    # H_kappa_l = np.quantile(g_l, pf0, method="higher")
+    # # Evaluate upper bound, warm-starting from lower
+    # snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u = ActiveSetInnerLoop(
+    #     problem, pf0, kappa_u, Omega, snap_l, eps, max_inner
+    # )
+    # H_kappa_u = np.quantile(g_u, pf0, method="higher")
+
+    # if H_kappa_l > 0 or H_kappa_u <= 0:
+    #     raise ValueError("Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u).")
+
+    # # Lower endpoint is the safe solution
+    # x_safe = snap_l
+    # eta_safe = eta_l
+    # cvar_safe = cvar_l
+    # obj_safe = obj_l
+    # g_safe = g_l
+    # theta = theta_0
+
+    # warm = x_safe
+    # iters = 0
+    # eta_hist: List[float] = []
+    # H_hist: List[float] = []
+    # kappa_hist: List[float] = [kappa_l]
+    # slope = float('nan')
+
+    # for k in range(1, max_k+1):
+    #     w_n = kappa_u - kappa_l
+
+    #     if w_n <= eps:
+    #         break
+        
+    #     kappa_c = kappa_l - theta * H_kappa_l
+    #     warm, eta_k, obj_k, Omega, inner_it, g_vec, CVaR = ActiveSetInnerLoop(
+    #         problem, pf0, kappa_c, Omega, warm, eps, max_inner
+    #     )
+    #     H_kappa_c = np.quantile(g_vec, pf0, method="higher")
+    #     H_hist.append(H_kappa_c)
+    #     eta_hist.append(eta_k)
+    #     kappa_hist.append(kappa_c)
+
+    #     if H_kappa_c > 0:
+    #         kappa_u = kappa_c
+    #         H_kappa_u = H_kappa_c
+    #     else:
+    #         x_safe = warm
+    #         eta_safe = eta_k
+    #         cvar_safe = CVaR
+    #         obj_safe = obj_k
+    #         g_safe = g_vec
+
+    #         kappa_l = kappa_c
+    #         H_kappa_l = H_kappa_c
+        
+
+    #     if k >= 2 and abs(kappa_hist[-1]-kappa_hist[-2]) > 1e-12:
+    #         slope = (H_hist[-1]-H_hist[-2])/(kappa_hist[-1]-kappa_hist[-2])
+        
+
+    # rep = problem.report(x_safe, eta_safe, cvar_safe, obj_safe)
+    # rep.update({"VaR": eta_k, "CVaR": CVaR, "slope": slope, "iters": k})
+    # return rep
+
+
+def UnitSlopeAcceleration_AS(
+        problem: BaseProblem,
+        pf0: float,
+        kappa_l: float,
+        kappa_u: float,
+        H_kappa_l: float,
+        H_kappa_u: float,
+        Omega: Iterable[int],
+        warm: Dict[str, Any],
+        eps: float = 1e-6,
+        max_inner: int = 50,
+        theta_0: float = 1.0,
+        theta_min: float = 1e-4,
+    ):
+    """
+    Unit-slope acceleration using ActiveSetInnerLoop.
+
+    Returns
+    -------
+    success : bool
+    kappa_l, kappa_u : float
+    H_kappa_l, H_kappa_u : float
+    x_safe : Dict[str, Any] or None
+    obj_safe : float or None
+    g_safe : np.ndarray or None
+    eta_safe : float or None
+    cvar_safe : float or None
+    Omega : set
+    warm_out : Dict[str, Any]
+    """
+    Omega = set(Omega)
+
+    if H_kappa_l == 0:
+        snap_l, eta_l, obj_l, Omega, _, g_l, cvar_l = ActiveSetInnerLoop(
+            problem, pf0, kappa_l, Omega, warm, eps, max_inner
+        )
+
+        return (
+            True,
+            kappa_l,
+            kappa_u,
+            H_kappa_l,
+            H_kappa_u,
+            snap_l,
+            obj_l,
+            np.asarray(g_l),
+            eta_l,
+            cvar_l,
+            Omega,
+            snap_l,
+        )
+
+    theta = theta_0
+    warm_current = warm
+
+    while theta >= theta_min:
+
+        # Unit-slope proposal:
+        # Since H_kappa_l <= 0, this increases kappa.
+        kappa_trial = kappa_l - theta * H_kappa_l
+
+        # Keep trial point inside the bracket.
+        if kappa_trial <= kappa_l or kappa_trial >= kappa_u:
+            kappa_trial = 0.5 * (kappa_l + kappa_u)
+
+        # Solve fixed-kappa subproblem with active-set inner loop.
+        snap_trial, eta_trial, obj_trial, Omega, _, g_trial, cvar_trial = ActiveSetInnerLoop(
+            problem, pf0, kappa_trial, Omega, warm_current, eps, max_inner
+        )
+
+        g_trial = np.asarray(g_trial)
+
+        # Calibration signal from the paper
+        H_trial = np.quantile(g_trial, pf0, method="higher")
+
+        if H_trial <= 0:
+            # Safe point: accept as new lower endpoint.
+            kappa_l = kappa_trial
+            H_kappa_l = H_trial
+
+            return (
+                True,
+                kappa_l,
+                kappa_u,
+                H_kappa_l,
+                H_kappa_u,
+                snap_trial,
+                obj_trial,
+                g_trial,
+                eta_trial,
+                cvar_trial,
+                Omega,
+                snap_trial,
+            )
+
+        else:
+            # Unsafe point: update upper endpoint and damp theta.
+            kappa_u = kappa_trial
+            H_kappa_u = H_trial
+
+            theta *= 0.5
+
+            # Optional: use unsafe snapshot as warm start.
+            # Safer option: keep warm_current unchanged or use snap_trial.
+            warm_current = snap_trial
+
+    return (
+        False,
+        kappa_l,
+        kappa_u,
+        H_kappa_l,
+        H_kappa_u,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Omega,
+        warm_current,
+    )
 
 # ==============================
 # Methodology 4: Secant-AS
