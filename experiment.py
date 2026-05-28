@@ -20,7 +20,7 @@ from methods import UnitSlopeCVaRCC, SecantCVaRCC, OuterRootFinding_UnitSlope, O
 
 COMMON_HEADER = (
     "method","problem","seed","pf0","ne",
-    "fobj","x1","x2","VaR","CVaR","slope","unit_iters","secant_iters","time_s"
+    "fobj","x1","x2","VaR","CVaR","slope","iters","time_s"
 )
 
 @dataclass
@@ -102,8 +102,7 @@ class ExperimentRunner:
                         "VaR": rec.get("VaR",""),
                         "CVaR": rec.get("CVaR",""),
                         "slope": rec.get("slope",""),
-                        "unit_iters": rec.get("unit_iters",""),
-                        "secant_iters": rec.get("secant_iters",""),
+                        "iters": rec.get("iters",""),
                         "time_s": rec.get("time_s",""),
                     }
 
