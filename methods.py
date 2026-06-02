@@ -48,6 +48,7 @@ def UnitSlopeCVaRCC(
         tau: float = 0.1,
         theta_0: float = 1.0,
         theta_min: float = 1e-4,
+        max_iter: int = 100,
     ) -> Dict[str, Any]:
     """
     Solve the CVaR-CC problem using the damped unit-slope acceleration
@@ -70,6 +71,8 @@ def UnitSlopeCVaRCC(
         Initial damping, by default 1.0
     theta_min : float, optional
         Minimum damping, by default 1e-4
+    max_iter : int, optional
+        Maximum number of iterations for the unit-slope method, by default 100.
 
     Returns
     -------
@@ -92,204 +95,251 @@ def UnitSlopeCVaRCC(
     varlp = VarCvarLPCache(n_all, pf0)
 
     # Incumbent solution initialization
-    x_safe, _, obj_safe, g_safe = problem.SolveMaster(
-        Omega_all, kappa_l, pf0, warm
-    )
-    eta_safe, cvar_safe = varlp.solve(np.asarray(g_safe))
-    H_kappa_l = np.quantile(g_safe, pf0, method="higher")
+    snap_l, _, obj_l, g_l = problem.SolveMaster(Omega_all, kappa_l, pf0, warm)
+    eta_l, cvar_l = varlp.solve(np.asarray(g_l))
+    H_kappa_l = np.quantile(g_l, pf0, method="higher")
     
     # Automatic selection of kappa_u if not provided
     if kappa_u is None:
-        kappa_u = - eta_safe / 4
-        H_kappa_u, _ = H(problem, kappa_u, pf0, Omega_all)
+        kappa_u = - eta_l / 4
+        snap_u, _, obj_u, g_u = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
+        eta_u, cvar_u = varlp.solve(np.asarray(g_u))
+        H_kappa_u = np.quantile(g_u, pf0, method="higher")
         while H_kappa_u <= 0:
             kappa_u = kappa_u * 2
-            H_kappa_u, _ = H(problem, kappa_u, pf0, Omega_all)
+            snap_u, _, obj_u, g_u = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
+            eta_u, cvar_u = varlp.solve(np.asarray(g_u))
+            H_kappa_u = np.quantile(g_u, pf0, method="higher")
     else:
-        H_kappa_u, _ = H(problem, kappa_u, pf0, Omega_all)
+        snap_u, _, obj_u, g_u = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
+        eta_u, cvar_u = varlp.solve(np.asarray(g_u))
+        H_kappa_u = np.quantile(g_u, pf0, method="higher")
 
     if H_kappa_l > 0 or H_kappa_u <= 0:
-        raise ValueError(
-            "Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u)."
-        )
+        raise ValueError("Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u).")
 
-    
+    slope = float('nan')
 
-    unit_iters = 0
-    w_n = kappa_u - kappa_l
-    while w_n > eps:
-        # Try unit-slope accelerations
-        success, kappa_l, kappa_u, H_kappa_l, H_kappa_u, x_new, obj_new, g_new = (
-            UnitSlopeAcceleration(
-                problem=problem,
-                pf0=pf0,
-                kappa_l=kappa_l,
-                kappa_u=kappa_u,
-                H_kappa_l=H_kappa_l,
-                H_kappa_u=H_kappa_u,
-                theta_0=theta_0,
-                theta_min=theta_min,
-                warm=warm,
-            )
-        )
+    # If the lower bracket is already in the frontier, return the solution
+    if H_kappa_l == 0:
+        rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
+        rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": 0})
+        return rep
 
-        unit_iters += 1
-        w_n = kappa_u - kappa_l
+    hist: List[float] = [kappa_l]
+    theta = theta_0
+    for k in range(1, max_iter+1):
+        if kappa_u - kappa_l <= eps:
+            rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
+            rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k})
+            return rep
 
-        if success:
-            x_safe = x_new
-            obj_safe = obj_new
-            g_safe = g_new
-            eta_safe, cvar_safe = varlp.solve(np.asarray(g_safe))
-
-            # Stopping criteria for unit-slope
-            if w_n <= eps: 
-                rep = problem.report(x_safe, eta_safe, cvar_safe, obj_safe)
-                rep.update({
-                    "VaR": eta_safe,
-                    "CVaR": cvar_safe,
-                    "kappa": kappa_l,
-                    "H": H_kappa_l,
-                    "iters": unit_iters,
-                    "method": "unit-slope",
-                })
-                return rep
-            continue
-
-        else:
-            # Unit-slope did not change the bracket, apply secant
+        if theta < theta_min:
             break
 
-    rep = SecantCVaRCC(
-        problem=problem,
-        pf0=pf0,
-        eps=eps,
-        kappa_l=kappa_l,
-        kappa_u=kappa_u,
-        tau=tau,
-    )
+        kappa_c = kappa_l - theta * H_kappa_l
+        hist.append(kappa_c)
+        if kappa_c <= kappa_l or kappa_c >= kappa_u:
+            kappa_c = 0.5 * (kappa_l + kappa_u)
 
-    rep.update({
-        "iters": unit_iters,
-        "method": "unit-slope + secant",
-    })
+        snap_c, _, obj_c, g_c = problem.SolveMaster(Omega_all, kappa_c, pf0, warm)
+        eta_c, cvar_c = varlp.solve(np.asarray(g_c))
+        H_kappa_c = np.quantile(g_c, pf0, method="higher")
 
-    return rep
-
-def UnitSlopeAcceleration(
-        problem: BaseProblem,
-        pf0: float,
-        kappa_l: float,
-        kappa_u: float,
-        H_kappa_l: float,
-        H_kappa_u: float,
-        theta_0: float = 1.0,
-        theta_min: float = 1e-4,
-        warm=None,
-    ):
-    """
-    Apply unit-slope acceleration
-
-    Parameters
-    ----------
-    problem : BaseProblem
-        Problem instance to solve.
-    pf0 : float
-        CVaR confidence level (e.g., 0.95).
-    kappa_l : float
-        Current lower bound for kappa.
-    kappa_u : float
-        Current upper bound for kappa.
-    H_kappa_l : float
-        Value of H(kappa_l).
-    H_kappa_u : float
-        Value of H(kappa_u).
-    theta_0 : float, optional
-        Initial step size for unit-slope acceleration, by default 1.0.
-    theta_min : float, optional
-        Minimum step size for unit-slope acceleration, by default 1e-4.
-    
-    Returns
-    -------
-    success : bool
-        True if a new safe point was found, False otherwise.
-    kappa_l : float
-        Updated lower bound for kappa.
-    kappa_u : float
-        Updated upper bound for kappa.
-    H_kappa_l : float
-        Updated value of H(kappa_l).
-    H_kappa_u : float
-        Updated value of H(kappa_u).
-    x_safe : np.ndarray or None
-        New incumbent safe solution if success=True, None otherwise.
-    obj_safe : float or None
-        Objective value of the new incumbent safe solution if success=True, None otherwise.
-    g_safe : np.ndarray or None
-        g values of the new incumbent safe solution if success=True, None otherwise.
-    """
-
-    Omega = _all_indices(problem)
-
-    # If we are already in the frontier, return current safe sol
-    if H_kappa_l == 0:
-        x_safe, _, obj_safe, g_safe = problem.SolveMaster(
-            Omega, kappa_l, pf0, warm
-        )
-        return True, kappa_l, kappa_u, H_kappa_l, H_kappa_u, x_safe, obj_safe, g_safe
-
-    theta = theta_0
-
-    while theta >= theta_min:
-
-        # Unit-slope proposal
-        kappa_trial = kappa_l - theta * H_kappa_l
-
-        # Must be inside the bracket
-        if kappa_trial <= kappa_l or kappa_trial >= kappa_u:
-            kappa_trial = 0.5 * (kappa_l + kappa_u)
-
-        # Solve Master
-        x_trial, _, obj_trial, g_trial = problem.SolveMaster(
-            Omega, kappa_trial, pf0, warm
-        )
-        # Evaluate calibration signal
-        H_trial = np.quantile(g_trial, pf0, method="higher")
-
-        if H_trial <= 0:
-            # New safe point
-            kappa_l = kappa_trial
-            H_kappa_l = H_trial
-
-            return (
-                True,
-                kappa_l,
-                kappa_u,
-                H_kappa_l,
-                H_kappa_u,
-                x_trial,
-                obj_trial,
-                g_trial,
-            )
-
+        if H_kappa_c > 0:
+            kappa_u = kappa_c
+            H_kappa_u = H_kappa_c
+            theta = theta * 0.5
         else:
-            # Unsafe point, update upper bound
-            kappa_u = kappa_trial
-            H_kappa_u = H_trial
-            # Reduce damping
-            theta *= 0.5
+            snap_l, obj_l, g_l = snap_c, obj_c, g_c
+            eta_l, cvar_l = eta_c, cvar_c
+            kappa_l = kappa_c
+            H_kappa_l = H_kappa_c
+            return SecantCVaRCC(problem, pf0, eps, kappa_l, kappa_u, tau, max_iter, snap_l)
 
-    # If there is no safe point
-    return (
-        False,
-        kappa_l,
-        kappa_u,
-        H_kappa_l,
-        H_kappa_u,
-        None,
-        None,
-        None,
-    )
+    # rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
+    # rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k})
+    # return rep
+    return SecantCVaRCC(problem, pf0, eps, kappa_l, kappa_u, tau, max_iter, snap_l)
+
+
+
+
+    # unit_iters = 0
+    # w_n = kappa_u - kappa_l
+    # while w_n > eps:
+    #     # Try unit-slope accelerations
+    #     success, kappa_l, kappa_u, H_kappa_l, H_kappa_u, x_new, obj_new, g_new = (
+    #         UnitSlopeAcceleration(
+    #             problem=problem,
+    #             pf0=pf0,
+    #             kappa_l=kappa_l,
+    #             kappa_u=kappa_u,
+    #             H_kappa_l=H_kappa_l,
+    #             H_kappa_u=H_kappa_u,
+    #             theta_0=theta_0,
+    #             theta_min=theta_min,
+    #             warm=warm,
+    #         )
+    #     )
+
+    #     unit_iters += 1
+    #     w_n = kappa_u - kappa_l
+
+    #     if success:
+    #         x_safe = x_new
+    #         obj_safe = obj_new
+    #         g_safe = g_new
+    #         eta_safe, cvar_safe = varlp.solve(np.asarray(g_safe))
+
+    #         # Stopping criteria for unit-slope
+    #         if w_n <= eps: 
+    #             rep = problem.report(x_safe, eta_safe, cvar_safe, obj_safe)
+    #             rep.update({
+    #                 "VaR": eta_safe,
+    #                 "CVaR": cvar_safe,
+    #                 "kappa": kappa_l,
+    #                 "H": H_kappa_l,
+    #                 "iters": unit_iters,
+    #                 "method": "unit-slope",
+    #             })
+    #             return rep
+    #         continue
+
+    #     else:
+    #         # Unit-slope did not change the bracket, apply secant
+    #         break
+
+    # rep = SecantCVaRCC(
+    #     problem=problem,
+    #     pf0=pf0,
+    #     eps=eps,
+    #     kappa_l=kappa_l,
+    #     kappa_u=kappa_u,
+    #     tau=tau,
+    # )
+
+    # rep.update({
+    #     "iters": unit_iters,
+    #     "method": "unit-slope + secant",
+    # })
+
+    # return rep
+
+# def UnitSlopeAcceleration(
+#         problem: BaseProblem,
+#         pf0: float,
+#         kappa_l: float,
+#         kappa_u: float,
+#         H_kappa_l: float,
+#         H_kappa_u: float,
+#         theta_0: float = 1.0,
+#         theta_min: float = 1e-4,
+#         warm=None,
+#     ):
+#     """
+#     Apply unit-slope acceleration
+
+#     Parameters
+#     ----------
+#     problem : BaseProblem
+#         Problem instance to solve.
+#     pf0 : float
+#         CVaR confidence level (e.g., 0.95).
+#     kappa_l : float
+#         Current lower bound for kappa.
+#     kappa_u : float
+#         Current upper bound for kappa.
+#     H_kappa_l : float
+#         Value of H(kappa_l).
+#     H_kappa_u : float
+#         Value of H(kappa_u).
+#     theta_0 : float, optional
+#         Initial step size for unit-slope acceleration, by default 1.0.
+#     theta_min : float, optional
+#         Minimum step size for unit-slope acceleration, by default 1e-4.
+    
+#     Returns
+#     -------
+#     success : bool
+#         True if a new safe point was found, False otherwise.
+#     kappa_l : float
+#         Updated lower bound for kappa.
+#     kappa_u : float
+#         Updated upper bound for kappa.
+#     H_kappa_l : float
+#         Updated value of H(kappa_l).
+#     H_kappa_u : float
+#         Updated value of H(kappa_u).
+#     x_safe : np.ndarray or None
+#         New incumbent safe solution if success=True, None otherwise.
+#     obj_safe : float or None
+#         Objective value of the new incumbent safe solution if success=True, None otherwise.
+#     g_safe : np.ndarray or None
+#         g values of the new incumbent safe solution if success=True, None otherwise.
+#     """
+
+#     Omega = _all_indices(problem)
+
+#     # If we are already in the frontier, return current safe sol
+#     if H_kappa_l == 0:
+#         x_safe, _, obj_safe, g_safe = problem.SolveMaster(
+#             Omega, kappa_l, pf0, warm
+#         )
+#         return True, kappa_l, kappa_u, H_kappa_l, H_kappa_u, x_safe, obj_safe, g_safe
+
+#     theta = theta_0
+
+#     while theta >= theta_min:
+
+#         # Unit-slope proposal
+#         kappa_trial = kappa_l - theta * H_kappa_l
+
+#         # Must be inside the bracket
+#         if kappa_trial <= kappa_l or kappa_trial >= kappa_u:
+#             kappa_trial = 0.5 * (kappa_l + kappa_u)
+
+#         # Solve Master
+#         x_trial, _, obj_trial, g_trial = problem.SolveMaster(
+#             Omega, kappa_trial, pf0, warm
+#         )
+#         # Evaluate calibration signal
+#         H_trial = np.quantile(g_trial, pf0, method="higher")
+
+#         if H_trial <= 0:
+#             # New safe point
+#             kappa_l = kappa_trial
+#             H_kappa_l = H_trial
+
+#             return (
+#                 True,
+#                 kappa_l,
+#                 kappa_u,
+#                 H_kappa_l,
+#                 H_kappa_u,
+#                 x_trial,
+#                 obj_trial,
+#                 g_trial,
+#             )
+
+#         else:
+#             # Unsafe point, update upper bound
+#             kappa_u = kappa_trial
+#             H_kappa_u = H_trial
+#             # Reduce damping
+#             theta *= 0.5
+
+#     # If there is no safe point
+#     return (
+#         False,
+#         kappa_l,
+#         kappa_u,
+#         H_kappa_l,
+#         H_kappa_u,
+#         None,
+#         None,
+#         None,
+#     )
 
 # ==========================
 # Methodology 2: Secant
@@ -304,6 +354,7 @@ def SecantCVaRCC(
         kappa_u: float = None, 
         tau: float = 0.1,
         max_iter: int = 100,
+        warm: Any = None,
     ) -> Dict[str, Any]:
     """
     Safeguard secant CVaR-CC method (Algorithm 1 in the paper). 
@@ -343,7 +394,7 @@ def SecantCVaRCC(
     if not (0.0 < tau < 0.5):
         raise ValueError("tau must satisfy 0 < tau < 0.5.")
     
-    warm = None 
+    # warm = None 
     Omega_all = _all_indices(problem)
     n_all = len(list(Omega_all))
     varlp = VarCvarLPCache(n_all, pf0)
@@ -352,6 +403,7 @@ def SecantCVaRCC(
     eta_l, cvar_l = varlp.solve(np.asarray(g_l))
     H_kappa_l = np.quantile(g_l, pf0, method="higher")
 
+    # Automatic selection of kappa_u if not provided
     if kappa_u is None:
         kappa_u = - eta_l / 4
         snap_u, _, obj_u, g_u = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
@@ -366,6 +418,9 @@ def SecantCVaRCC(
         snap_u, _, obj_u, g_u = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
         eta_u, cvar_u = varlp.solve(np.asarray(g_u))
         H_kappa_u = np.quantile(g_u, pf0, method="higher")
+
+    if H_kappa_l > 0 or H_kappa_u <= 0:
+        raise ValueError("Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u).")
     
     slope = float('nan')
 
@@ -374,11 +429,9 @@ def SecantCVaRCC(
         slope = (H_kappa_u - H_kappa_l) / denom if abs(denom) > 1e-12 else float('nan')
 
         if denom <= eps:
-            rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
-            rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k})
-            return rep
+            break
         
-        kappa_c = kappa_u - H_kappa_u / slope if abs(H_kappa_u - H_kappa_l) > 1e-12 else 0.5 * (kappa_l + kappa_u)
+        kappa_c = kappa_u - H_kappa_u / slope if abs(slope) > 1e-12 else 0.5 * (kappa_l + kappa_u)
 
         if (
             kappa_c < kappa_l + tau * denom or
@@ -400,7 +453,7 @@ def SecantCVaRCC(
             H_kappa_l = H_kappa_c
     
     rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
-    rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": max_iter})
+    rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k})
     return rep
 
 # ========================================================
@@ -445,6 +498,7 @@ def OuterRootFinding_UnitSlope(
         tau: float = 0.1,
         theta_0: float = 1.0,
         theta_min: float = 1e-4,
+        max_iter: int = 100,
     ) -> Dict[str, Any]:
     """
     Solve the CVaR-CC problem using damped unit-slope acceleration with active-set
@@ -483,9 +537,6 @@ def OuterRootFinding_UnitSlope(
         If damped factor is not in the range (0, 0.5).
     """
 
-    if not (0.0 < tau < 0.5):
-        raise ValueError("tau must satisfy 0 < tau < 0.5.")
-
     max_k = 50
     max_inner = 50
 
@@ -521,6 +572,52 @@ def OuterRootFinding_UnitSlope(
 
     if H_kappa_l > 0 or H_kappa_u <= 0:
         raise ValueError("Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u).")
+
+    slope = float("nan")
+    # If the lower bracket is already in the frontier, return the solution
+    if H_kappa_l == 0:
+        rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
+        rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": 0})
+        return rep
+
+    hist: List[float] = [kappa_l]
+    theta = theta_0
+    for k in range(1, max_iter + 1):
+        if kappa_u - kappa_l <= eps:
+            rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
+            rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k})
+            return rep
+
+        if theta < theta_min:
+            break
+    
+        kappa_c = kappa_l - theta * H_kappa_l
+        hist.append(kappa_c)
+        if kappa_c <= kappa_l or kappa_c >= kappa_u:
+            kappa_c = 0.5 * (kappa_l + kappa_u)
+        
+        snap_c, eta_c, obj_c, Omega, _, g_c, cvar_c = ActiveSetInnerLoop(
+            problem, pf0, kappa_c, Omega, snap_l, eps, max_inner
+        )
+        H_kappa_c = np.quantile(g_c, pf0, method="higher")
+
+        if H_kappa_c > 0:
+            kappa_u = kappa_c
+            H_kappa_u = H_kappa_c
+            theta = theta * 0.5
+        else:
+            snap_l, obj_l, g_l = snap_c, obj_c, g_c
+            eta_l, cvar_l = eta_c, cvar_c
+            kappa_l = kappa_c
+            H_kappa_l = H_kappa_c
+            return OuterRootFinding_Secant(problem, pf0, eps, kappa_l, kappa_u, tau)
+    
+    # rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
+    # rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k})
+    # return rep
+    return OuterRootFinding_Secant(problem, pf0, eps, kappa_l, kappa_u, tau, max_iter)
+
+
 
     # Lower endpoint is the safe solution
     x_safe = snap_l
@@ -773,6 +870,7 @@ def OuterRootFinding_Secant(
     kappa_l: float = 0.0,
     kappa_u: float = None,
     tau: float = 0.1,
+    max_iter: int = 100,
     ) -> Dict[str, Any]:
     """
     Safeguard secant CVaR-CC method using active set. 
@@ -809,7 +907,6 @@ def OuterRootFinding_Secant(
     if not (0.0 < tau < 0.5):
         raise ValueError("tau must satisfy 0 < tau < 0.5.")
     
-    max_k = 50
     max_inner = 50
     eps_div = 1e-12
 
@@ -846,69 +943,103 @@ def OuterRootFinding_Secant(
     if H_kappa_l > 0 or H_kappa_u <= 0:
         raise ValueError("Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u).")
     
-    # Lower endpoint is the safe solution
-    x_safe = snap_l
-    eta_safe = eta_l
-    cvar_safe = cvar_l
-    obj_safe = obj_l
-    g_safe = g_l
-
     slope = float("nan")
 
-    w_n = kappa_u - kappa_l
-    iters = 0
-    while w_n > eps and iters < max_k:
+    for k in range(1, max_iter+1):
+        denom = kappa_u - kappa_l
+        slope = (H_kappa_u - H_kappa_l) / denom if abs(denom) > eps_div else float("nan")
 
-        denom = H_kappa_u - H_kappa_l
-        if abs(denom) > eps_div:
-            slope = denom / w_n
-            kappa_c = kappa_u - H_kappa_u / slope
-        else:
-            slope = float("nan")
-            kappa_c = 0.5 * (kappa_l + kappa_u)
-        
+        if denom <= eps:
+            break
+    
+        kappa_c = kappa_u - H_kappa_u / slope if abs(slope) > 1e-12 else 0.5 * (kappa_l + kappa_u)
+
         if (
-            kappa_c < kappa_l + tau * w_n
-            or kappa_c > kappa_u - tau * w_n
+            kappa_c < kappa_l + tau * denom or
+            kappa_c > kappa_u - tau * denom
         ):
             kappa_c = 0.5 * (kappa_l + kappa_u)
 
         snap_c, eta_c, obj_c, Omega, _, g_c, cvar_c = ActiveSetInnerLoop(
-            problem, pf0, kappa_c, Omega, x_safe, eps, max_inner
+            problem, pf0, kappa_c, Omega, warm, eps, max_inner
         )
         H_kappa_c = np.quantile(g_c, pf0, method="higher")
-
         if H_kappa_c > 0:
             kappa_u = kappa_c
             H_kappa_u = H_kappa_c
-            snap_u = snap_c
-            obj_u = obj_c
-            cvar_u = cvar_c
-            g_u = g_c
         else:
+            snap_l, obj_l, g_l = snap_c, obj_c, g_c
+            eta_l, cvar_l = eta_c, cvar_c
             kappa_l = kappa_c
             H_kappa_l = H_kappa_c
-
-            x_safe = snap_c
-            eta_safe = eta_c
-            cvar_safe = cvar_c
-            obj_safe = obj_c
-            g_safe = g_c
-
-    rep = problem.report(x_safe, eta_safe, cvar_safe, obj_safe)
-
-    rep.update({
-        "VaR": eta_safe,
-        "CVaR": cvar_safe,
-        "slope": slope,
-        "iters": iters,
-        "kappa_l": kappa_l,
-        "kappa_u": kappa_u,
-        "kappa_width": kappa_u - kappa_l,
-        "active_set_size": len(Omega),
-    })
-
+    
+    rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
+    rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k})
     return rep
+
+    # # Lower endpoint is the safe solution
+    # x_safe = snap_l
+    # eta_safe = eta_l
+    # cvar_safe = cvar_l
+    # obj_safe = obj_l
+    # g_safe = g_l
+
+    # slope = float("nan")
+
+    # w_n = kappa_u - kappa_l
+    # iters = 0
+    # while w_n > eps and iters < max_k:
+
+    #     denom = H_kappa_u - H_kappa_l
+    #     if abs(denom) > eps_div:
+    #         slope = denom / w_n
+    #         kappa_c = kappa_u - H_kappa_u / slope
+    #     else:
+    #         slope = float("nan")
+    #         kappa_c = 0.5 * (kappa_l + kappa_u)
+        
+    #     if (
+    #         kappa_c < kappa_l + tau * w_n
+    #         or kappa_c > kappa_u - tau * w_n
+    #     ):
+    #         kappa_c = 0.5 * (kappa_l + kappa_u)
+
+    #     snap_c, eta_c, obj_c, Omega, _, g_c, cvar_c = ActiveSetInnerLoop(
+    #         problem, pf0, kappa_c, Omega, x_safe, eps, max_inner
+    #     )
+    #     H_kappa_c = np.quantile(g_c, pf0, method="higher")
+
+    #     if H_kappa_c > 0:
+    #         kappa_u = kappa_c
+    #         H_kappa_u = H_kappa_c
+    #         snap_u = snap_c
+    #         obj_u = obj_c
+    #         cvar_u = cvar_c
+    #         g_u = g_c
+    #     else:
+    #         kappa_l = kappa_c
+    #         H_kappa_l = H_kappa_c
+
+    #         x_safe = snap_c
+    #         eta_safe = eta_c
+    #         cvar_safe = cvar_c
+    #         obj_safe = obj_c
+    #         g_safe = g_c
+
+    # rep = problem.report(x_safe, eta_safe, cvar_safe, obj_safe)
+
+    # rep.update({
+    #     "VaR": eta_safe,
+    #     "CVaR": cvar_safe,
+    #     "slope": slope,
+    #     "iters": iters,
+    #     "kappa_l": kappa_l,
+    #     "kappa_u": kappa_u,
+    #     "kappa_width": kappa_u - kappa_l,
+    #     "active_set_size": len(Omega),
+    # })
+
+    # return rep
 
 
 # =============================================
