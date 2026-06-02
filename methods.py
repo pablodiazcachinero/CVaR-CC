@@ -19,9 +19,9 @@ def H(problem: BaseProblem, kappa: float, pf0: float, omega) -> float:
     where q_p^S(x_kappa) is the empirical p-quantile of the distribution of g(x_kappa, xi).
     """
 
-    x_kappa = problem.SolveMaster(omega, kappa, pf0, warm=None)[0]
+    x_kappa, eta, _,_ = problem.SolveMaster(omega, kappa, pf0, warm=None)
 
-    return np.quantile(problem.eval_g(x_kappa), pf0, method="higher")
+    return np.quantile(problem.eval_g(x_kappa), pf0, method="higher"), eta
 
 # =============================================================================
 # This part implements the five solution methodologies used in the paper
@@ -43,8 +43,8 @@ def UnitSlopeCVaRCC(
         problem: BaseProblem,
         pf0: float,
         eps: float = 1e-6,
-        kappa_l: float = 1e-2,
-        kappa_u: float = 1e2,
+        kappa_l: float = 0.0,
+        kappa_u: float = None,
         tau: float = 0.1,
         theta_0: float = 1.0,
         theta_min: float = 1e-4,
@@ -92,8 +92,16 @@ def UnitSlopeCVaRCC(
     varlp = VarCvarLPCache(n_all, pf0)
 
     # Evaluate initial bracket
-    H_kappa_l = H(problem, kappa_l, pf0, Omega_all)
-    H_kappa_u = H(problem, kappa_u, pf0, Omega_all)
+    H_kappa_l, eta_kappa_l = H(problem, kappa_l, pf0, Omega_all)
+    # Automatic selection of kappa_u if not provided
+    if kappa_u is None:
+        kappa_u = - eta_kappa_l / 4
+        H_kappa_u, _ = H(problem, kappa_u, pf0, Omega_all)
+        while H_kappa_u <= 0:
+            kappa_u = kappa_u * 2
+            H_kappa_u, _ = H(problem, kappa_u, pf0, Omega_all)
+    else:
+        H_kappa_u, _ = H(problem, kappa_u, pf0, Omega_all)
 
     if H_kappa_l > 0 or H_kappa_u <= 0:
         raise ValueError(
@@ -110,8 +118,8 @@ def UnitSlopeCVaRCC(
     eta_safe, cvar_safe = varlp.solve(np.asarray(g_safe))
 
     unit_iters = 0
-
-    while kappa_u - kappa_l > eps:
+    w_n = kappa_u - kappa_l
+    while w_n > eps:
         # Try unit-slope accelerations
         success, kappa_l, kappa_u, H_kappa_l, H_kappa_u, x_new, obj_new, g_new = (
             UnitSlopeAcceleration(
@@ -128,6 +136,7 @@ def UnitSlopeCVaRCC(
         )
 
         unit_iters += 1
+        w_n = kappa_u - kappa_l
 
         if success:
             x_safe = x_new
@@ -135,8 +144,8 @@ def UnitSlopeCVaRCC(
             g_safe = g_new
             eta_safe, cvar_safe = varlp.solve(np.asarray(g_safe))
 
-            # If we are near to 0 TODO: AÑADIR QUIZÁ OTRO EPSILON PARA ESTO?
-            if abs(H_kappa_l) <= eps: 
+            # Stopping criteria for unit-slope
+            if w_n <= eps: 
                 rep = problem.report(x_safe, eta_safe, cvar_safe, obj_safe)
                 rep.update({
                     "VaR": eta_safe,
@@ -293,8 +302,8 @@ def SecantCVaRCC(
         problem: BaseProblem,
         pf0: float,   
         eps: float = 1e-6,
-        kappa_l: float = 1e-2,
-        kappa_u: float = 1e2, 
+        kappa_l: float = 0.0,
+        kappa_u: float = None, 
         tau: float = 0.1,   
     ) -> Dict[str, Any]:
     """
@@ -339,8 +348,17 @@ def SecantCVaRCC(
     varlp = VarCvarLPCache(n_all, pf0)
 
     # Ensure bounds satisfy the condition
-    H_kappa_l = H(problem, kappa_l, pf0, Omega_all)
-    H_kappa_u = H(problem, kappa_u, pf0, Omega_all)
+    H_kappa_l, eta_kappa_l = H(problem, kappa_l, pf0, Omega_all)
+    # Automatic selection of kappa_u if not provided
+    if kappa_u is None:
+        kappa_u = - eta_kappa_l / 4
+        H_kappa_u, _ = H(problem, kappa_u, pf0, Omega_all)
+        while H_kappa_u <= 0:
+            kappa_u = kappa_u * 2
+            H_kappa_u, _ = H(problem, kappa_u, pf0, Omega_all)
+    else:
+        H_kappa_u, _ = H(problem, kappa_u, pf0, Omega_all)
+
     if H_kappa_l > 0 or H_kappa_u <= 0:
         raise ValueError("Bounds k_lo and k_hi do not satisfy H(k_lo) <= 0 and H(k_hi) > 0")
 
@@ -422,8 +440,8 @@ def OuterRootFinding_UnitSlope(
         problem: BaseProblem,
         pf0: float,
         eps: float = 1e-6,
-        kappa_l: float = 1e-2,
-        kappa_u: float = 1e2,
+        kappa_l: float = 0.0,
+        kappa_u: float = None,
         tau: float = 0.1,
         theta_0: float = 1.0,
         theta_min: float = 1e-4,
@@ -481,11 +499,25 @@ def OuterRootFinding_UnitSlope(
         problem, pf0, kappa_l, Omega, warm, eps, max_inner
     )
     H_kappa_l = np.quantile(g_l, pf0, method="higher")
-    # Evaluate upper bound, warm-starting from lower
-    snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u = ActiveSetInnerLoop(
-        problem, pf0, kappa_u, Omega, snap_l, eps, max_inner
-    )
-    H_kappa_u = np.quantile(g_u, pf0, method="higher")
+
+    # Automatic selection of kappa_u if not provided
+    if kappa_u is None:
+        kappa_u = - eta_l / 4
+        snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u = ActiveSetInnerLoop(
+            problem, pf0, kappa_u, Omega, snap_l, eps, max_inner
+        )
+        H_kappa_u = np.quantile(g_u, pf0, method="higher")
+        while H_kappa_u <= 0:
+            kappa_u = kappa_u * 2
+            snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u = ActiveSetInnerLoop(
+                problem, pf0, kappa_u, Omega, snap_l, eps, max_inner
+            )
+            H_kappa_u = np.quantile(g_u, pf0, method="higher")
+    else:
+        snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u = ActiveSetInnerLoop(
+            problem, pf0, kappa_u, Omega, snap_l, eps, max_inner
+        )
+        H_kappa_u = np.quantile(g_u, pf0, method="higher")
 
     if H_kappa_l > 0 or H_kappa_u <= 0:
         raise ValueError("Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u).")
@@ -532,6 +564,7 @@ def OuterRootFinding_UnitSlope(
         )
 
         iters += 1
+        w_n = kappa_u - kappa_l
 
         if success:
             x_safe = x_new
@@ -540,9 +573,6 @@ def OuterRootFinding_UnitSlope(
             eta_safe = eta_new
             cvar_safe = cvar_new
             warm = x_safe
-
-            if abs(H_kappa_l) <= eps:
-                break
 
             continue
 
@@ -561,7 +591,7 @@ def OuterRootFinding_UnitSlope(
         )
 
         rep.update({
-            "unit_iters": iters,
+            "iters": iters,
             "method": "unit-slope active-set + secant active-set",
         })
 
@@ -576,7 +606,7 @@ def OuterRootFinding_UnitSlope(
         "kappa": kappa_l,
         "kappa_u": kappa_u,
         "kappa_width": kappa_u - kappa_l,
-        "unit_iters": iters,
+        "iters": iters,
         "active_set_size": len(Omega),
         "method": "unit-slope active-set",
     })
@@ -740,8 +770,8 @@ def OuterRootFinding_Secant(
     problem: BaseProblem, 
     pf0: float,
     eps: float = 1e-6,
-    kappa_l: float = 1e-2,
-    kappa_u: float = 1e2,
+    kappa_l: float = 0.0,
+    kappa_u: float = None,
     tau: float = 0.1,
     ) -> Dict[str, Any]:
     """
@@ -794,11 +824,24 @@ def OuterRootFinding_Secant(
         problem, pf0, kappa_l, Omega, warm, eps, max_inner
     )
     H_kappa_l = np.quantile(g_l, pf0, method="higher")
-    # Evaluate upper bound, warm-starting from lower
-    snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u = ActiveSetInnerLoop(
-        problem, pf0, kappa_u, Omega, snap_l, eps, max_inner
-    )
-    H_kappa_u = np.quantile(g_u, pf0, method="higher")
+    # Automatic selection of kappa_u if not provided
+    if kappa_u is None:
+        kappa_u = - eta_l / 4
+        snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u = ActiveSetInnerLoop(
+            problem, pf0, kappa_u, Omega, snap_l, eps, max_inner
+        )
+        H_kappa_u = np.quantile(g_u, pf0, method="higher")
+        while H_kappa_u <= 0:
+            kappa_u = kappa_u * 2
+            snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u = ActiveSetInnerLoop(
+                problem, pf0, kappa_u, Omega, snap_l, eps, max_inner
+            )
+            H_kappa_u = np.quantile(g_u, pf0, method="higher")
+    else:
+        snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u = ActiveSetInnerLoop(
+            problem, pf0, kappa_u, Omega, snap_l, eps, max_inner
+        )
+        H_kappa_u = np.quantile(g_u, pf0, method="higher")
 
     if H_kappa_l > 0 or H_kappa_u <= 0:
         raise ValueError("Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u).")
@@ -812,10 +855,9 @@ def OuterRootFinding_Secant(
 
     slope = float("nan")
 
-    for k in range(1, max_k+1):
-        w_n = kappa_u - kappa_l
-        if w_n <= eps:
-            break
+    w_n = kappa_u - kappa_l
+    iters = 0
+    while w_n > eps and iters < max_k:
 
         denom = H_kappa_u - H_kappa_l
         if abs(denom) > eps_div:
@@ -853,16 +895,13 @@ def OuterRootFinding_Secant(
             obj_safe = obj_c
             g_safe = g_c
 
-        if abs(eta_safe) <= eps:
-            break
-
     rep = problem.report(x_safe, eta_safe, cvar_safe, obj_safe)
 
     rep.update({
         "VaR": eta_safe,
         "CVaR": cvar_safe,
         "slope": slope,
-        "iters": k,
+        "iters": iters,
         "kappa_l": kappa_l,
         "kappa_u": kappa_u,
         "kappa_width": kappa_u - kappa_l,
