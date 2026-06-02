@@ -619,96 +619,96 @@ def OuterRootFinding_UnitSlope(
 
 
 
-    # Lower endpoint is the safe solution
-    x_safe = snap_l
-    eta_safe = eta_l
-    cvar_safe = cvar_l
-    obj_safe = obj_l
-    g_safe = g_l
-    theta = theta_0
+    # # Lower endpoint is the safe solution
+    # x_safe = snap_l
+    # eta_safe = eta_l
+    # cvar_safe = cvar_l
+    # obj_safe = obj_l
+    # g_safe = g_l
+    # theta = theta_0
 
-    warm = x_safe
-    iters = 0
+    # warm = x_safe
+    # iters = 0
     
-    w_n = kappa_u - kappa_l
-    while w_n > eps and iters < max_k:
-        (
-            success,
-            kappa_l,
-            kappa_u,
-            H_kappa_l,
-            H_kappa_u,
-            x_new,
-            obj_new,
-            g_new,
-            eta_new,
-            cvar_new,
-            Omega,
-            warm,
-        ) = UnitSlopeAcceleration_AS(
-            problem=problem,
-            pf0=pf0,
-            kappa_l=kappa_l,
-            kappa_u=kappa_u,
-            H_kappa_l=H_kappa_l,
-            H_kappa_u=H_kappa_u,
-            Omega=Omega,
-            warm=warm,
-            eps=eps,
-            max_inner=max_inner,
-            theta_0=theta_0,
-            theta_min=theta_min,
-        )
+    # w_n = kappa_u - kappa_l
+    # while w_n > eps and iters < max_k:
+    #     (
+    #         success,
+    #         kappa_l,
+    #         kappa_u,
+    #         H_kappa_l,
+    #         H_kappa_u,
+    #         x_new,
+    #         obj_new,
+    #         g_new,
+    #         eta_new,
+    #         cvar_new,
+    #         Omega,
+    #         warm,
+    #     ) = UnitSlopeAcceleration_AS(
+    #         problem=problem,
+    #         pf0=pf0,
+    #         kappa_l=kappa_l,
+    #         kappa_u=kappa_u,
+    #         H_kappa_l=H_kappa_l,
+    #         H_kappa_u=H_kappa_u,
+    #         Omega=Omega,
+    #         warm=warm,
+    #         eps=eps,
+    #         max_inner=max_inner,
+    #         theta_0=theta_0,
+    #         theta_min=theta_min,
+    #     )
 
-        iters += 1
-        w_n = kappa_u - kappa_l
+    #     iters += 1
+    #     w_n = kappa_u - kappa_l
 
-        if success:
-            x_safe = x_new
-            obj_safe = obj_new
-            g_safe = g_new
-            eta_safe = eta_new
-            cvar_safe = cvar_new
-            warm = x_safe
+    #     if success:
+    #         x_safe = x_new
+    #         obj_safe = obj_new
+    #         g_safe = g_new
+    #         eta_safe = eta_new
+    #         cvar_safe = cvar_new
+    #         warm = x_safe
 
-            continue
+    #         continue
 
-        else:
-            # If unit-slope fails, fall back to active-set secant.
-            break
-    # Optional fallback to your active-set secant method.
-    if (kappa_u - kappa_l) > eps and abs(H_kappa_l) > eps:
-        rep = OuterRootFinding_Secant(
-            problem=problem,
-            pf0=pf0,
-            eps=eps,
-            kappa_l=kappa_l,
-            kappa_u=kappa_u,
-            tau=tau,
-        )
+    #     else:
+    #         # If unit-slope fails, fall back to active-set secant.
+    #         break
+    # # Optional fallback to your active-set secant method.
+    # if (kappa_u - kappa_l) > eps and abs(H_kappa_l) > eps:
+    #     rep = OuterRootFinding_Secant(
+    #         problem=problem,
+    #         pf0=pf0,
+    #         eps=eps,
+    #         kappa_l=kappa_l,
+    #         kappa_u=kappa_u,
+    #         tau=tau,
+    #     )
 
-        rep.update({
-            "iters": iters,
-            "method": "unit-slope active-set + secant active-set",
-        })
+    #     rep.update({
+    #         "iters": iters,
+    #         "method": "unit-slope active-set + secant active-set",
+    #     })
 
-        return rep
+    #     return rep
 
-    rep = problem.report(x_safe, eta_safe, cvar_safe, obj_safe)
+    # rep = problem.report(x_safe, eta_safe, cvar_safe, obj_safe)
 
-    rep.update({
-        "VaR": eta_safe,
-        "CVaR": cvar_safe,
-        "H": H_kappa_l,
-        "kappa": kappa_l,
-        "kappa_u": kappa_u,
-        "kappa_width": kappa_u - kappa_l,
-        "iters": iters,
-        "active_set_size": len(Omega),
-        "method": "unit-slope active-set",
-    })
+    # rep.update({
+    #     "VaR": eta_safe,
+    #     "CVaR": cvar_safe,
+    #     "H": H_kappa_l,
+    #     "kappa": kappa_l,
+    #     "kappa_u": kappa_u,
+    #     "kappa_width": kappa_u - kappa_l,
+    #     "iters": iters,
+    #     "active_set_size": len(Omega),
+    #     "method": "unit-slope active-set",
+    # })
 
-    return rep
+    # return rep
 
 def UnitSlopeAcceleration_AS(
         problem: BaseProblem,
