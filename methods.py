@@ -91,11 +91,16 @@ def UnitSlopeCVaRCC(
     n_all = len(list(Omega_all))
     varlp = VarCvarLPCache(n_all, pf0)
 
-    # Evaluate initial bracket
-    H_kappa_l, eta_kappa_l = H(problem, kappa_l, pf0, Omega_all)
+    # Incumbent solution initialization
+    x_safe, _, obj_safe, g_safe = problem.SolveMaster(
+        Omega_all, kappa_l, pf0, warm
+    )
+    eta_safe, cvar_safe = varlp.solve(np.asarray(g_safe))
+    H_kappa_l = np.quantile(g_safe, pf0, method="higher")
+    
     # Automatic selection of kappa_u if not provided
     if kappa_u is None:
-        kappa_u = - eta_kappa_l / 4
+        kappa_u = - eta_safe / 4
         H_kappa_u, _ = H(problem, kappa_u, pf0, Omega_all)
         while H_kappa_u <= 0:
             kappa_u = kappa_u * 2
@@ -108,14 +113,7 @@ def UnitSlopeCVaRCC(
             "Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u)."
         )
 
-    if not (0.0 < tau < 0.5):
-        raise ValueError("tau must satisfy 0 < tau < 0.5.")
-
-    # Incumbent solution initialization
-    x_safe, _, obj_safe, g_safe = problem.SolveMaster(
-        Omega_all, kappa_l, pf0, warm
-    )
-    eta_safe, cvar_safe = varlp.solve(np.asarray(g_safe))
+    
 
     unit_iters = 0
     w_n = kappa_u - kappa_l
@@ -304,7 +302,8 @@ def SecantCVaRCC(
         eps: float = 1e-6,
         kappa_l: float = 0.0,
         kappa_u: float = None, 
-        tau: float = 0.1,   
+        tau: float = 0.1,
+        max_iter: int = 100,
     ) -> Dict[str, Any]:
     """
     Safeguard secant CVaR-CC method (Algorithm 1 in the paper). 
@@ -323,6 +322,8 @@ def SecantCVaRCC(
         Initial upper bound for kappa, by default 1e5.
     tau : float, optional
         Damping factor for secant updates, by default 0.1.
+    max_iter : int, optional
+        Maximum number of iterations, by default 100.
 
     Returns
     -------
@@ -347,60 +348,59 @@ def SecantCVaRCC(
     n_all = len(list(Omega_all))
     varlp = VarCvarLPCache(n_all, pf0)
 
-    # Ensure bounds satisfy the condition
-    H_kappa_l, eta_kappa_l = H(problem, kappa_l, pf0, Omega_all)
-    # Automatic selection of kappa_u if not provided
+    snap_l, _, obj_l, g_l = problem.SolveMaster(Omega_all, kappa_l, pf0, warm)
+    eta_l, cvar_l = varlp.solve(np.asarray(g_l))
+    H_kappa_l = np.quantile(g_l, pf0, method="higher")
+
     if kappa_u is None:
-        kappa_u = - eta_kappa_l / 4
-        H_kappa_u, _ = H(problem, kappa_u, pf0, Omega_all)
+        kappa_u = - eta_l / 4
+        snap_u, _, obj_u, g_u = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
+        eta_u, cvar_u = varlp.solve(np.asarray(g_u))
+        H_kappa_u = np.quantile(g_u, pf0, method="higher")
         while H_kappa_u <= 0:
             kappa_u = kappa_u * 2
-            H_kappa_u, _ = H(problem, kappa_u, pf0, Omega_all)
+            snap_u, _, obj_u, g_u = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
+            eta_u, cvar_u = varlp.solve(np.asarray(g_u))
+            H_kappa_u = np.quantile(g_u, pf0, method="higher")
     else:
-        H_kappa_u, _ = H(problem, kappa_u, pf0, Omega_all)
+        snap_u, _, obj_u, g_u = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
+        eta_u, cvar_u = varlp.solve(np.asarray(g_u))
+        H_kappa_u = np.quantile(g_u, pf0, method="higher")
+    
+    slope = float('nan')
 
-    if H_kappa_l > 0 or H_kappa_u <= 0:
-        raise ValueError("Bounds k_lo and k_hi do not satisfy H(k_lo) <= 0 and H(k_hi) > 0")
+    for k in range(1, max_iter+1):
+        denom = kappa_u - kappa_l
+        slope = (H_kappa_u - H_kappa_l) / denom if abs(denom) > 1e-12 else float('nan')
 
-    # x_safe = problem.x_kappa(kappa_l, pf0, Omega_all, warm=None, xref=None)   # Initialize with the safe solution at kappa_l
-    x_safe, _, obj_safe, g_c = problem.SolveMaster(Omega_all, kappa_l, pf0, warm)
-    eta_safe, cvar_safe = varlp.solve(np.asarray(g_c))    # TODO: Quizá se pueda quitar esto y usar el eta_c que obtienes de problem.SolveMaster
+        if denom <= eps:
+            rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
+            rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k})
+            return rep
+        
+        kappa_c = kappa_u - H_kappa_u / slope if abs(H_kappa_u - H_kappa_l) > 1e-12 else 0.5 * (kappa_l + kappa_u)
 
-    w_n = kappa_u - kappa_l
-    iters = 0
-
-    while w_n > eps:# and iters < 100:
-        if H_kappa_l != H_kappa_u:
-            # Secant update with damping
-            kappa_c = kappa_u - H_kappa_u * (kappa_u - kappa_l) / (H_kappa_u - H_kappa_l)  
-        else:
-            kappa_c = (kappa_l + kappa_u) / 2.0 
-
-        if kappa_c < kappa_l + tau * w_n or kappa_c > kappa_u - tau * w_n:
-            kappa_c = (kappa_l + kappa_u) / 2.0
+        if (
+            kappa_c < kappa_l + tau * denom or
+            kappa_c > kappa_u - tau * denom
+        ):
+            kappa_c = 0.5 * (kappa_l + kappa_u)
 
         snap_c, _, obj_c, g_c = problem.SolveMaster(Omega_all, kappa_c, pf0, warm)
-        H_kappa_c = np.quantile(g_c, pf0, method="higher") # Obtain the quantile for current solution
         eta_c, cvar_c = varlp.solve(np.asarray(g_c))
-
+        H_kappa_c = np.quantile(g_c, pf0, method="higher")
 
         if H_kappa_c > 0:
             kappa_u = kappa_c
             H_kappa_u = H_kappa_c
-
         else:
-            x_safe = snap_c  # Update the safe solution with the current snapshot if H(kappa_c) <= 0
+            snap_l, obj_l, g_l = snap_c, obj_c, g_c
+            eta_l, cvar_l = eta_c, cvar_c
             kappa_l = kappa_c
-            H_kappa_l = H_kappa_c  # Update H(kappa_l) for the next iteration
-            obj_safe = obj_c
-            g_safe = g_c
-            eta_safe, cvar_safe = varlp.solve(np.asarray(g_safe))
-
-        iters += 1
-        w_n = kappa_u - kappa_l
-
-    rep = problem.report(x_safe, eta_safe, cvar_safe, obj_safe)
-    rep.update({"VaR": eta_c, "CVaR": cvar_c, "iters": iters})
+            H_kappa_l = H_kappa_c
+    
+    rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
+    rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": max_iter})
     return rep
 
 # ========================================================
