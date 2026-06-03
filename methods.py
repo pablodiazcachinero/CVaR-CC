@@ -6,22 +6,6 @@ import numpy as np
 from problems import BaseProblem, _all_indices
 from solvers import VarCvarLPCache
 
-# ====================
-# Auxiliar functions
-# ====================
-
-def H(problem: BaseProblem, kappa: float, pf0: float, omega) -> float:
-    """
-    Calibration signal equation (7) in the paper. 
-    
-    H(kappa) = q_p^S(x_kappa),
-
-    where q_p^S(x_kappa) is the empirical p-quantile of the distribution of g(x_kappa, xi).
-    """
-
-    x_kappa, eta, _,_ = problem.SolveMaster(omega, kappa, pf0, warm=None)
-
-    return np.quantile(problem.eval_g(x_kappa), pf0, method="higher"), eta
 
 # =============================================================================
 # This part implements the five solution methodologies used in the paper
