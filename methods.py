@@ -156,7 +156,6 @@ def UnitSlopeCVaRCC(
             eta_l, cvar_l = eta_c, cvar_c
             kappa_l = kappa_c
             H_kappa_l = H_kappa_c
-            return SecantCVaRCC(problem, pf0, eps, kappa_l, kappa_u, tau, max_iter, snap_l)
 
     # rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
     # rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k})
@@ -432,7 +431,6 @@ def OuterRootFinding_UnitSlope(
             eta_l, cvar_l = eta_c, cvar_c
             kappa_l = kappa_c
             H_kappa_l = H_kappa_c
-            return OuterRootFinding_Secant(problem, pf0, eps, kappa_l, kappa_u, tau)
     
     # rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
     # rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k})
