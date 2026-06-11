@@ -12,6 +12,7 @@ from pyomo.environ import (
     Objective, minimize, value
 )
 
+
 from solvers import gurobi_solve, ipopt_solve
 
 
@@ -146,7 +147,7 @@ class Problem1(BaseProblem):
         gurobi_solve(m)
         snapshot = {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
         gvec = self.g_eval(snapshot["x1"], snapshot["x2"])
-        return snapshot, float(value(m.eta)), float(value(m.obj)), gvec
+        return snapshot, float(value(m.eta)), float(value(m.obj)), gvec, m
 
     def eval_g(self, snapshot: Dict[str, Any]) -> np.ndarray:
         return self.g_eval(snapshot["x1"], snapshot["x2"])
@@ -177,7 +178,10 @@ class Problem1(BaseProblem):
         g_vals = lam1*x1_opt + (lam2+3.0)*x2_opt - 5.0
         z_vals = np.maximum(0.0, g_vals - eta_opt)
         cvar   = eta_opt + z_vals.mean()/(1-alpha)
-        return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": eta_opt, "CVaR": cvar}
+        return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": eta_opt, "CVaR": cvar, 
+                # "memory": m,
+                "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
+                "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True))}
 
 
 # ==========================
@@ -232,7 +236,7 @@ class Problem2(BaseProblem):
         ipopt_solve(m)
         snapshot = {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
         gvals = self.g_eval(snapshot["x1"], snapshot["x2"])
-        return snapshot, float(value(m.eta)), float(value(m.obj)), gvals
+        return snapshot, float(value(m.eta)), float(value(m.obj)), gvals, m
 
     def eval_g(self, snapshot: Dict[str, Any]) -> np.ndarray:
         return self.g_eval(snapshot["x1"], snapshot["x2"])
@@ -263,7 +267,10 @@ class Problem2(BaseProblem):
         g_vals = x2_opt - lam1*(x1_opt**2) - lam2
         z_vals = np.maximum(0.0, g_vals - eta_opt)
         cvar   = eta_opt + z_vals.mean()/(1-alpha)
-        return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": eta_opt, "CVaR": cvar}
+        return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": eta_opt, "CVaR": cvar, 
+                # "memory": m,
+                "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
+                "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True))}
 
 
 # ==========================
@@ -321,7 +328,7 @@ class Problem3(BaseProblem):
         gurobi_solve(m)
         snapshot = {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
         gvec = self.g_eval(snapshot["x1"], snapshot["x2"])
-        return snapshot, float(value(m.eta)), float(value(m.obj)), gvec
+        return snapshot, float(value(m.eta)), float(value(m.obj)), gvec, m
 
     def eval_g(self, snapshot: Dict[str, Any]) -> np.ndarray:
         return self.g_eval(snapshot["x1"], snapshot["x2"])
@@ -354,7 +361,10 @@ class Problem3(BaseProblem):
         g_vals = np.maximum(7.0 - w1*x1_opt - x2_opt, 4.0 - w2*x1_opt - x2_opt)
         z_vals = np.maximum(g_vals - eta_opt, 0.0)
         cvar   = eta_opt + z_vals.mean()/(1-alpha)
-        return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": eta_opt, "CVaR": cvar}
+        return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": eta_opt, "CVaR": cvar, 
+                # "memory": m,
+                "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
+                "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True))}
 
 
 # ==========================
@@ -481,7 +491,7 @@ class Problem4(BaseProblem):
                     "x2": np.array([float(value(m.x2[t])) for t in m.T]),
                     "x3": np.array([float(value(m.x3[t])) for t in m.T])}
         gvec = self.compute_scenario_violations(snapshot["x1"], snapshot["x2"], snapshot["x3"])
-        return snapshot, float(value(m.eta)), float(value(m.obj)), gvec
+        return snapshot, float(value(m.eta)), float(value(m.obj)), gvec, m
 
     def eval_g(self, snapshot: Dict[str, Any]) -> np.ndarray:
         return self.compute_scenario_violations(snapshot["x1"], snapshot["x2"], snapshot["x3"])
@@ -538,5 +548,8 @@ class Problem4(BaseProblem):
         g_vals   = self.compute_scenario_violations(x1_sol, x2_sol, x3_sol)
         cvar_opt = eta_opt + np.mean(np.maximum(0.0, g_vals - eta_opt)) / (1.0 - alpha)
 
-        return {"fobj": fobj, "VaR": eta_opt, "CVaR": cvar_opt}
+        return {"fobj": fobj, "VaR": eta_opt, "CVaR": cvar_opt, 
+                # "memory": m,
+                "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
+                "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True))}
 

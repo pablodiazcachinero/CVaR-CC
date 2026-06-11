@@ -12,7 +12,7 @@ from pyomo.environ import (
 
 def gurobi_solve(model, tee: bool=False):
     s = SolverFactory('gurobi')
-    s.options['Threads']        = 0
+    s.options['Threads']        = 4
     s.options['NodeLimit']      = 1000000000
     s.options['TimeLimit']      = 36000
     s.options['MIPFocus']       = 1

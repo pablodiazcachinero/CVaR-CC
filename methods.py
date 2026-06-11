@@ -1,6 +1,7 @@
 from __future__ import annotations
 from typing import Dict, Tuple, Any, List, Iterable
 import numpy as np
+import pyomo.environ as pyo
 
 
 from problems import BaseProblem, _all_indices
@@ -31,7 +32,7 @@ def UnitSlopeCVaRCC(
         kappa_u: float = None,
         tau: float = 0.1,
         theta_0: float = 1.0,
-        theta_min: float = 1e-4,
+        theta_min: float = 1e-7,
         max_iter: int = 100,
     ) -> Dict[str, Any]:
     """
@@ -79,23 +80,23 @@ def UnitSlopeCVaRCC(
     varlp = VarCvarLPCache(n_all, pf0)
 
     # Incumbent solution initialization
-    snap_l, _, obj_l, g_l = problem.SolveMaster(Omega_all, kappa_l, pf0, warm)
+    snap_l, _, obj_l, g_l, m = problem.SolveMaster(Omega_all, kappa_l, pf0, warm)
     eta_l, cvar_l = varlp.solve(np.asarray(g_l))
     H_kappa_l = np.quantile(g_l, pf0, method="higher")
     
     # Automatic selection of kappa_u if not provided
     if kappa_u is None:
         kappa_u = - eta_l / 4
-        snap_u, _, obj_u, g_u = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
+        snap_u, _, obj_u, g_u, _ = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
         eta_u, cvar_u = varlp.solve(np.asarray(g_u))
         H_kappa_u = np.quantile(g_u, pf0, method="higher")
         while H_kappa_u <= 0:
             kappa_u = kappa_u * 2
-            snap_u, _, obj_u, g_u = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
+            snap_u, _, obj_u, g_u, _ = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
             eta_u, cvar_u = varlp.solve(np.asarray(g_u))
             H_kappa_u = np.quantile(g_u, pf0, method="higher")
     else:
-        snap_u, _, obj_u, g_u = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
+        snap_u, _, obj_u, g_u, _ = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
         eta_u, cvar_u = varlp.solve(np.asarray(g_u))
         H_kappa_u = np.quantile(g_u, pf0, method="higher")
 
@@ -107,7 +108,10 @@ def UnitSlopeCVaRCC(
     # If the lower bracket is already in the frontier, return the solution
     if H_kappa_l == 0:
         rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
-        rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": 0})
+        rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": 0, "call_secant": False,
+                    # "memory": m, 
+                    "nvars": sum(1 for _ in m.component_data_objects(pyo.Var, active=True)),
+                    "ncons": sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))})
         return rep
 
     hist: List[float] = [kappa_l]
@@ -115,7 +119,10 @@ def UnitSlopeCVaRCC(
     for k in range(1, max_iter+1):
         if kappa_u - kappa_l <= eps:
             rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
-            rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k})
+            rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k, "call_secant": False,
+                    # "memory": m, 
+                    "nvars": sum(1 for _ in m.component_data_objects(pyo.Var, active=True)),
+                    "ncons": sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))})
             return rep
 
         if theta < theta_min:
@@ -126,24 +133,22 @@ def UnitSlopeCVaRCC(
         if kappa_c <= kappa_l or kappa_c >= kappa_u:
             kappa_c = 0.5 * (kappa_l + kappa_u)
 
-        snap_c, _, obj_c, g_c = problem.SolveMaster(Omega_all, kappa_c, pf0, warm)
+        snap_c, _, obj_c, g_c, m = problem.SolveMaster(Omega_all, kappa_c, pf0, warm)
         eta_c, cvar_c = varlp.solve(np.asarray(g_c))
         H_kappa_c = np.quantile(g_c, pf0, method="higher")
+        slope = theta
 
         if H_kappa_c > 0:
             kappa_u = kappa_c
             H_kappa_u = H_kappa_c
             theta = theta * 0.5
         else:
-            theta = theta_0 # TODO: Maybe this is not necessary
+            # theta = theta_0 # TODO: Maybe this is not necessary
             snap_l, obj_l, g_l = snap_c, obj_c, g_c
             eta_l, cvar_l = eta_c, cvar_c
             kappa_l = kappa_c
             H_kappa_l = H_kappa_c
 
-    # rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
-    # rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k})
-    # return rep
     return SecantCVaRCC(problem, pf0, eps, kappa_l, kappa_u, tau, max_iter, snap_l)
 
 
@@ -205,23 +210,23 @@ def SecantCVaRCC(
     n_all = len(list(Omega_all))
     varlp = VarCvarLPCache(n_all, pf0)
 
-    snap_l, _, obj_l, g_l = problem.SolveMaster(Omega_all, kappa_l, pf0, warm)
+    snap_l, _, obj_l, g_l, m = problem.SolveMaster(Omega_all, kappa_l, pf0, warm)
     eta_l, cvar_l = varlp.solve(np.asarray(g_l))
     H_kappa_l = np.quantile(g_l, pf0, method="higher")
 
     # Automatic selection of kappa_u if not provided
     if kappa_u is None:
         kappa_u = - eta_l / 4
-        snap_u, _, obj_u, g_u = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
+        snap_u, _, obj_u, g_u, _ = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
         eta_u, cvar_u = varlp.solve(np.asarray(g_u))
         H_kappa_u = np.quantile(g_u, pf0, method="higher")
         while H_kappa_u <= 0:
             kappa_u = kappa_u * 2
-            snap_u, _, obj_u, g_u = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
+            snap_u, _, obj_u, g_u, _ = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
             eta_u, cvar_u = varlp.solve(np.asarray(g_u))
             H_kappa_u = np.quantile(g_u, pf0, method="higher")
     else:
-        snap_u, _, obj_u, g_u = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
+        snap_u, _, obj_u, g_u, _ = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
         eta_u, cvar_u = varlp.solve(np.asarray(g_u))
         H_kappa_u = np.quantile(g_u, pf0, method="higher")
 
@@ -245,7 +250,7 @@ def SecantCVaRCC(
         ):
             kappa_c = 0.5 * (kappa_l + kappa_u)
 
-        snap_c, _, obj_c, g_c = problem.SolveMaster(Omega_all, kappa_c, pf0, warm)
+        snap_c, _, obj_c, g_c, m = problem.SolveMaster(Omega_all, kappa_c, pf0, warm)
         eta_c, cvar_c = varlp.solve(np.asarray(g_c))
         H_kappa_c = np.quantile(g_c, pf0, method="higher")
 
@@ -259,7 +264,10 @@ def SecantCVaRCC(
             H_kappa_l = H_kappa_c
     
     rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
-    rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k})
+    rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k, "call_secant": True,
+                # "memory": m, 
+                "nvars": sum(1 for _ in m.component_data_objects(pyo.Var, active=True)),
+                "ncons": sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))})
     return rep
 
 # ========================================================
@@ -281,14 +289,16 @@ def ActiveSetInnerLoop(
     it = 0
     while True:
         it += 1
-        snapshot, eta_k, obj_k, gvals = problem.SolveMaster(Omega, kappa, alpha, warm)
+        snapshot, eta_k, obj_k, gvals, m = problem.SolveMaster(Omega, kappa, alpha, warm)
         eta_check, cvar_check = VarCvarLPCache(len(gvals), alpha).solve(gvals)
         new_idx = set(np.where(gvals >= eta_check - eps)[0])
         prev_len = len(Omega)
         Omega.update(new_idx)
         warm = snapshot
+        # TODO: Choose one of the following stopping criteria:
         if len(Omega) == prev_len or it >= max_inner:
-            return snapshot, eta_check, obj_k, Omega, it, gvals, cvar_check
+        # if (cvar_check <= kappa and len(Omega) == prev_len) or it >= max_inner:
+            return snapshot, eta_check, obj_k, Omega, it, gvals, cvar_check, m
         
 
 # ==============================
@@ -303,7 +313,7 @@ def OuterRootFinding_UnitSlope(
         kappa_u: float = None,
         tau: float = 0.1,
         theta_0: float = 1.0,
-        theta_min: float = 1e-4,
+        theta_min: float = 1e-7,
         max_iter: int = 100,
     ) -> Dict[str, Any]:
     """
@@ -350,7 +360,7 @@ def OuterRootFinding_UnitSlope(
     Omega = set(np.where(g0 >= eta0 - eps)[0])
     
     # Evaluate lower bound
-    snap_l, eta_l, obj_l, Omega, _, g_l, cvar_l = ActiveSetInnerLoop(
+    snap_l, eta_l, obj_l, Omega, _, g_l, cvar_l, m = ActiveSetInnerLoop(
         problem, pf0, kappa_l, Omega, warm, eps, max_inner
     )
     H_kappa_l = np.quantile(g_l, pf0, method="higher")
@@ -358,18 +368,18 @@ def OuterRootFinding_UnitSlope(
     # Automatic selection of kappa_u if not provided
     if kappa_u is None:
         kappa_u = - eta_l / 4
-        snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u = ActiveSetInnerLoop(
+        snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u, _ = ActiveSetInnerLoop(
             problem, pf0, kappa_u, Omega, snap_l, eps, max_inner
         )
         H_kappa_u = np.quantile(g_u, pf0, method="higher")
         while H_kappa_u <= 0:
             kappa_u = kappa_u * 2
-            snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u = ActiveSetInnerLoop(
+            snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u, _ = ActiveSetInnerLoop(
                 problem, pf0, kappa_u, Omega, snap_l, eps, max_inner
             )
             H_kappa_u = np.quantile(g_u, pf0, method="higher")
     else:
-        snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u = ActiveSetInnerLoop(
+        snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u, _ = ActiveSetInnerLoop(
             problem, pf0, kappa_u, Omega, snap_l, eps, max_inner
         )
         H_kappa_u = np.quantile(g_u, pf0, method="higher")
@@ -381,7 +391,10 @@ def OuterRootFinding_UnitSlope(
     # If the lower bracket is already in the frontier, return the solution
     if H_kappa_l == 0:
         rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
-        rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": 0})
+        rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": 0, "call_secant": False,
+                    # "memory": m, 
+                    "nvars": sum(1 for _ in m.component_data_objects(pyo.Var, active=True)),
+                    "ncons": sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))})
         return rep
 
     hist: List[float] = [kappa_l]
@@ -389,7 +402,10 @@ def OuterRootFinding_UnitSlope(
     for k in range(1, max_iter + 1):
         if kappa_u - kappa_l <= eps:
             rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
-            rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k})
+            rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k, "call_secant": False,
+                        # "memory": m, 
+                        "nvars": sum(1 for _ in m.component_data_objects(pyo.Var, active=True)),
+                        "ncons": sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))})
             return rep
 
         if theta < theta_min:
@@ -400,25 +416,23 @@ def OuterRootFinding_UnitSlope(
         if kappa_c <= kappa_l or kappa_c >= kappa_u:
             kappa_c = 0.5 * (kappa_l + kappa_u)
         
-        snap_c, eta_c, obj_c, Omega, _, g_c, cvar_c = ActiveSetInnerLoop(
+        snap_c, eta_c, obj_c, Omega, _, g_c, cvar_c, m = ActiveSetInnerLoop(
             problem, pf0, kappa_c, Omega, snap_l, eps, max_inner
         )
         H_kappa_c = np.quantile(g_c, pf0, method="higher")
+        slope = theta
 
         if H_kappa_c > 0:
             kappa_u = kappa_c
             H_kappa_u = H_kappa_c
             theta = theta * 0.5
         else:
-            theta = theta_0 # TODO: Maybe this is not necessary
+            # theta = theta_0 # TODO: Maybe this is not necessary
             snap_l, obj_l, g_l = snap_c, obj_c, g_c
             eta_l, cvar_l = eta_c, cvar_c
             kappa_l = kappa_c
             H_kappa_l = H_kappa_c
     
-    # rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
-    # rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k})
-    # return rep
     return OuterRootFinding_Secant(problem, pf0, eps, kappa_l, kappa_u, tau, max_iter)
 
 
@@ -480,25 +494,25 @@ def OuterRootFinding_Secant(
 
 
     # Evaluate lower bound
-    snap_l, eta_l, obj_l, Omega, _, g_l, cvar_l = ActiveSetInnerLoop(
+    snap_l, eta_l, obj_l, Omega, _, g_l, cvar_l, m = ActiveSetInnerLoop(
         problem, pf0, kappa_l, Omega, warm, eps, max_inner
     )
     H_kappa_l = np.quantile(g_l, pf0, method="higher")
     # Automatic selection of kappa_u if not provided
     if kappa_u is None:
         kappa_u = - eta_l / 4
-        snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u = ActiveSetInnerLoop(
+        snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u, _ = ActiveSetInnerLoop(
             problem, pf0, kappa_u, Omega, snap_l, eps, max_inner
         )
         H_kappa_u = np.quantile(g_u, pf0, method="higher")
         while H_kappa_u <= 0:
             kappa_u = kappa_u * 2
-            snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u = ActiveSetInnerLoop(
+            snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u, _ = ActiveSetInnerLoop(
                 problem, pf0, kappa_u, Omega, snap_l, eps, max_inner
             )
             H_kappa_u = np.quantile(g_u, pf0, method="higher")
     else:
-        snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u = ActiveSetInnerLoop(
+        snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u, _ = ActiveSetInnerLoop(
             problem, pf0, kappa_u, Omega, snap_l, eps, max_inner
         )
         H_kappa_u = np.quantile(g_u, pf0, method="higher")
@@ -523,7 +537,7 @@ def OuterRootFinding_Secant(
         ):
             kappa_c = 0.5 * (kappa_l + kappa_u)
 
-        snap_c, eta_c, obj_c, Omega, _, g_c, cvar_c = ActiveSetInnerLoop(
+        snap_c, eta_c, obj_c, Omega, _, g_c, cvar_c, m = ActiveSetInnerLoop(
             problem, pf0, kappa_c, Omega, warm, eps, max_inner
         )
         H_kappa_c = np.quantile(g_c, pf0, method="higher")
@@ -537,7 +551,10 @@ def OuterRootFinding_Secant(
             H_kappa_l = H_kappa_c
     
     rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
-    rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k})
+    rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k, "call_secant": True,
+                # "memory": m, 
+                "nvars": sum(1 for _ in m.component_data_objects(pyo.Var, active=True)),
+                "ncons": sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))})
     return rep
 
 
@@ -570,7 +587,11 @@ def methodology_5_saa(problem: BaseProblem, pf0: float) -> Dict[str, Any]:
         "VaR":  res.get("VaR",""),
         "CVaR": res.get("CVaR",""),
         "slope": float('nan'),
-        "iters": 1
+        "iters": 1,
+        "call_secant": False,
+        # "memory": res.get("memory", ""),
+        "nvars": res.get("nvars", ""),
+        "ncons": res.get("ncons", ""),
     }
     return out
 
