@@ -11,9 +11,10 @@ from pyomo.environ import (
     ConcreteModel, Var, NonNegativeReals, Reals, Constraint, Binary, Param,
     Objective, minimize, value
 )
+import pyomo.environ as pyo
+from scipy.optimize import minimize as scipy_minimize
 
-
-from solvers import gurobi_solve, ipopt_solve
+from solvers import gurobi_solve, ipopt_solve, ipopt_solve
 
 
 # ==========================
@@ -147,7 +148,7 @@ class Problem1(BaseProblem):
         gurobi_solve(m)
         snapshot = {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
         gvec = self.g_eval(snapshot["x1"], snapshot["x2"])
-        return snapshot, float(value(m.eta)), float(value(m.obj)), gvec, m
+        return snapshot, float(value(m.eta)), float(value(m.obj)), gvec, sum(1 for _ in m.component_data_objects(pyo.Var, active=True)), sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))
 
     def eval_g(self, snapshot: Dict[str, Any]) -> np.ndarray:
         return self.g_eval(snapshot["x1"], snapshot["x2"])
@@ -236,7 +237,7 @@ class Problem2(BaseProblem):
         ipopt_solve(m)
         snapshot = {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
         gvals = self.g_eval(snapshot["x1"], snapshot["x2"])
-        return snapshot, float(value(m.eta)), float(value(m.obj)), gvals, m
+        return snapshot, float(value(m.eta)), float(value(m.obj)), gvals, sum(1 for _ in m.component_data_objects(pyo.Var, active=True)), sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))
 
     def eval_g(self, snapshot: Dict[str, Any]) -> np.ndarray:
         return self.g_eval(snapshot["x1"], snapshot["x2"])
@@ -328,7 +329,7 @@ class Problem3(BaseProblem):
         gurobi_solve(m)
         snapshot = {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
         gvec = self.g_eval(snapshot["x1"], snapshot["x2"])
-        return snapshot, float(value(m.eta)), float(value(m.obj)), gvec, m
+        return snapshot, float(value(m.eta)), float(value(m.obj)), gvec, sum(1 for _ in m.component_data_objects(pyo.Var, active=True)), sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))
 
     def eval_g(self, snapshot: Dict[str, Any]) -> np.ndarray:
         return self.g_eval(snapshot["x1"], snapshot["x2"])
@@ -491,7 +492,7 @@ class Problem4(BaseProblem):
                     "x2": np.array([float(value(m.x2[t])) for t in m.T]),
                     "x3": np.array([float(value(m.x3[t])) for t in m.T])}
         gvec = self.compute_scenario_violations(snapshot["x1"], snapshot["x2"], snapshot["x3"])
-        return snapshot, float(value(m.eta)), float(value(m.obj)), gvec, m
+        return snapshot, float(value(m.eta)), float(value(m.obj)), gvec, sum(1 for _ in m.component_data_objects(pyo.Var, active=True)), sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))
 
     def eval_g(self, snapshot: Dict[str, Any]) -> np.ndarray:
         return self.compute_scenario_violations(snapshot["x1"], snapshot["x2"], snapshot["x3"])
@@ -553,3 +554,301 @@ class Problem4(BaseProblem):
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
                 "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True))}
 
+
+class Problem5(BaseProblem):
+    name = "prob5"
+
+    # Parameters
+    a = np.array([2., 2.], dtype=np.float64)
+    Q = np.array([[5.5, 4.5],[4.5, 5.5]], dtype=np.float64)
+    w = np.array([1., 1.], dtype=np.float64)
+    
+    def sample_random(self, seed: int, ne: int):
+        np.random.seed(seed)
+        self.ne = ne
+        self.data = np.random.multivariate_normal([1.,1.], 20*np.eye(2), size = ne).astype(np.float64)
+    
+    def g_eval(self, x1: float, x2: float) -> np.ndarray:
+        z1 = self.data[:, 0]
+        z2 = self.data[:, 1]
+
+        W11 = x1**2 - 2.5
+        W22 = abs((x2 - 1.0))**3 + 0.2
+
+        losses = (
+            W11 * z1**2
+            + W22 * z2**2
+            + self.w[0] * z1
+            + self.w[1] * z2
+        )
+
+        return losses
+
+    def deterministic_avg(self) -> Dict[str, Any]:
+        m = ConcreteModel()
+        m.x1 = Var(bounds=(-10, 10))
+        m.x2 = Var(bounds=(-10, 10))
+        def obj_fun(mm):
+            return 0.5 * ((mm.x1 - self.a[0])**2 * self.Q[0,0] + 2*(mm.x1 - self.a[0])*(mm.x2 - self.a[1])*self.Q[0,1] + (mm.x2 - self.a[1])**2 * self.Q[1,1])
+        m.obj = Objective(
+            rule=obj_fun,
+            sense=minimize
+        )
+        def constraint_rule(mm):
+            z1 = float(self.data[:, 0].mean())
+            z2 = float(self.data[:, 1].mean())
+
+            W11 = mm.x1**2 - 2.5
+            W22 = abs((mm.x2 - 1.0))**3 + 0.2
+
+            losses = (
+                W11 * z1**2
+                + W22 * z2**2
+                + self.w[0] * z1
+                + self.w[1] * z2
+            )
+
+            return losses <= 0
+        m.con = Constraint(rule=constraint_rule)
+        ipopt_solve(m)
+        return {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
+
+    
+    def SolveMaster_scipy(self, Omega, kappa, alpha, warm, disp=False):
+        S = self.ne
+        inv = 1.0 / (1.0 - alpha)
+        pj = 1.0 / S
+
+        Omega_set = set(Omega)
+        is_full = (len(Omega_set) == S and Omega_set == set(range(S)))
+        O = list(range(S)) if is_full else sorted(Omega_set)
+
+        nO = len(O)
+        # --------------------------------------------------
+        # Variables:
+        # y[0] = x1
+        # y[1] = x2
+        # y[2] = eta
+        # y[3:] = v[j] para j en O
+        # --------------------------------------------------
+
+        def unpack(y):
+            x1 = y[0]
+            x2 = y[1]
+            eta = y[2]
+            v = y[3:]
+            return x1, x2, eta, v
+
+        def objective(y):
+            x1, x2, eta, v = unpack(y)
+
+            dx1 = x1 - self.a[0]
+            dx2 = x2 - self.a[1]
+
+            return 0.5 * (
+                dx1**2 * self.Q[0, 0]
+                + 2.0 * dx1 * dx2 * self.Q[0, 1]
+                + dx2**2 * self.Q[1, 1]
+            )
+
+        def rhs_values(y):
+            """
+            Losses
+            """
+            x1, x2, eta, v = unpack(y)
+
+            z1 = self.data[O, 0]
+            z2 = self.data[O, 1]
+
+            W11 = x1**2 + 0.5
+            W22 = (x2 - 1.0)**3 + 0.2
+
+            rhs = (
+                W11 * z1**2
+                + W22 * z2**2
+                + self.w[0] * z1
+                + self.w[1] * z2
+            )
+
+            return rhs
+
+        def viol_constraints(y):
+            """
+            CVaR Constraint 1
+            """
+            x1, x2, eta, v = unpack(y)
+            rhs = rhs_values(y)
+
+            return v - rhs + eta
+
+        def x2_constraint(y):
+            """
+            x2 - 1.0 >= 0
+            """
+            return y[1] - 1.0
+
+        def cvar_constraint(y):
+            """
+            CVaR constraint
+            """
+            x1, x2, eta, v = unpack(y)
+            return kappa - eta - inv * pj * np.sum(v)
+
+        constraints = [
+            {
+                "type": "ineq",
+                "fun": viol_constraints,
+            },
+            {
+                "type": "ineq",
+                "fun": x2_constraint,
+            },
+            {
+                "type": "ineq",
+                "fun": cvar_constraint,
+            },
+        ]
+
+        # --------------------------------------------------
+        # Bounds
+        # --------------------------------------------------
+
+        bounds = [
+            (-10.0, 10.0),   # x1
+            (-10.0, 10.0),   # x2
+            (None, None),    # eta libre
+        ]
+
+        bounds += [(0.0, None)] * nO  # v[j] >= 0
+
+        # --------------------------------------------------
+        # Punto inicial
+        # --------------------------------------------------
+
+        if warm is None:
+            x1_0 = 0.5
+            x2_0 = 1.0
+        else:
+            x1_0 = float(warm.get("x1", 0.5))
+            x2_0 = float(warm.get("x2", 1.0))
+        # Need x2 >= 1.0
+        x2_0 = max(x2_0, 1.0)
+
+        rhs0_x = np.zeros(3 + nO)
+        rhs0_x[0] = x1_0
+        rhs0_x[1] = x2_0
+        rhs0_x[2] = 0.0
+
+        rhs0 = rhs_values(rhs0_x)
+
+        # Una inicialización razonable:
+        # eta_0 toma el máximo rhs para que v_0 pueda ser 0.
+        # Después revisamos si CVaR <= kappa.
+        eta_0 = float(np.max(rhs0))
+        v_0 = np.maximum(rhs0 - eta_0, 0.0)
+
+        y0 = np.concatenate([
+            np.array([x1_0, x2_0, eta_0], dtype=float),
+            v_0.astype(float),
+        ])
+
+        print("Initialize Optimization")
+        res = scipy_minimize(
+            objective,
+            y0,
+            method="SLSQP",
+            bounds=bounds,
+            constraints=constraints,
+            options={
+                "ftol": 1e-9,
+                "maxiter": 1000,
+                "disp": disp,
+            },
+        )
+
+        if not res.success:
+            raise RuntimeError(f"SLSQP failed: {res.message}")
+
+        x1_opt, x2_opt, eta_opt, v_opt = unpack(res.x)
+
+        snapshot = {
+            "x1": float(x1_opt),
+            "x2": float(x2_opt),
+        }
+
+        gvec = self.g_eval(snapshot["x1"], snapshot["x2"])
+
+        return (
+            snapshot,
+            float(eta_opt),
+            float(res.fun),
+            gvec,
+            res.x.size,
+            len(constraints) + nO
+        )
+    
+    def SolveMaster(self, Omega, kappa, alpha, warm):
+        S = self.ne
+        inv = 1.0/(1.0 - alpha)
+        pj = 1.0/S
+        
+        Omega_set = set(Omega)
+        is_full = (len(Omega_set) == S and Omega_set == set(range(S)))
+        O = range(S) if is_full else sorted(Omega_set)
+
+        m = ConcreteModel()
+        m.S = O
+
+        if warm is None:
+            m.x1 = Var(bounds=(-10, 10))
+            m.x2 = Var(bounds=(-10, 10))
+        else:
+            m.x1 = Var(bounds=(-10, 10), initialize=float(warm.get("x1", 0.5)))
+            m.x2 = Var(bounds=(-10, 10), initialize=float(warm.get("x2", 1.0)))
+        
+
+        # m.t2 = Var(domain=NonNegativeReals)
+        # m.abs1 = Constraint(expr=m.t2 >= m.x2 - 1.0)
+        # m.abs2 = Constraint(expr=m.t2 >= -(m.x2 - 1.0))
+        m.eta = Var(domain=Reals)
+        m.v = Var(m.S, domain=NonNegativeReals)
+
+        def obj_fun(mm):
+            return 0.5 * ((mm.x1 - self.a[0])**2 * self.Q[0,0] + 2*(mm.x1 - self.a[0])*(mm.x2 - self.a[1])*self.Q[0,1] + (mm.x2 - self.a[1])**2 * self.Q[1,1])
+        m.obj = Objective(
+            rule=obj_fun,
+            sense=minimize
+        )
+        def constraint_rule(mm, j):
+            z1 = float(self.data[j, 0])
+            z2 = float(self.data[j, 1])
+
+            W11 = mm.x1**2 - 2.5
+            # W22 = abs((mm.x2 - 1.0))**3 + 0.2
+            W22 = (mm.x2 - 1)**3 + 0.2
+
+            rhs = (
+                W11 * z1**2
+                + W22 * z2**2
+                + self.w[0] * z1
+                + self.w[1] * z2
+            )
+
+            return mm.v[j] >= rhs - mm.eta
+        m.viol = Constraint(m.S, rule=constraint_rule)
+        m.absx2 = Constraint(expr= m.x2 >= 1.0)
+        m.cvar = Constraint(expr=m.eta + inv*pj*sum(m.v[j] for j in m.S) <= kappa)
+        ipopt_solve(m)
+        snapshot = {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
+        gvec = self.g_eval(snapshot["x1"], snapshot["x2"])
+        return snapshot, float(value(m.eta)), float(value(m.obj)), gvec, sum(1 for _ in m.component_data_objects(pyo.Var, active=True)), sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))
+
+    def eval_g(self, snapshot: Dict[str, Any]) -> np.ndarray:
+        return self.g_eval(snapshot["x1"], snapshot["x2"])
+
+    def report(self, snapshot: Dict[str, Any], eta: float, cvar: float, obj: float) -> Dict[str, Any]:
+        return {"fobj": -(snapshot["x1"] + snapshot["x2"]),
+                "x1": snapshot["x1"], "x2": snapshot["x2"]}
+    
+    def saa_solve(self, alpha: float) -> Dict[str, Any]:
+        ...
