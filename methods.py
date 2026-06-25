@@ -99,7 +99,7 @@ def UnitSlopeCVaRCC(
     w_n: list[float] = [w_best]
 
     for k in range(1, max_iter+1):
-        hist.append((kappa_c, kappa_u))
+        hist.append((kappa_c, H_kappa_c))
 
         if abs(H_kappa_c) <= eps:
             rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
@@ -245,14 +245,18 @@ def RegulaFalsiCVaRCC(
         raise ValueError("Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u).")
     
     slope = float('nan')
+    hist_slope: List[float] = []
+    hist = [(kappa_l, H_kappa_l)]
 
     for k in range(1, max_iter+1):
         denom = kappa_u - kappa_l
-        slope = (H_kappa_u - H_kappa_l) / denom if abs(denom) > 1e-12 else float('nan')
-
+        
         if denom <= eps:
             break
-        
+
+        slope = (H_kappa_u - H_kappa_l) / denom if abs(denom) > 1e-12 else float('nan')
+        hist_slope.append(slope)
+
         kappa_c = kappa_u - H_kappa_u / slope if abs(slope) > 1e-12 else 0.5 * (kappa_l + kappa_u)
 
         if (
@@ -264,6 +268,7 @@ def RegulaFalsiCVaRCC(
         snap_c, _, obj_c, g_c, nvars, ncons = problem.SolveMaster(Omega_all, kappa_c, pf0, snap_l)
         eta_c, cvar_c = varlp.solve(np.asarray(g_c))
         H_kappa_c = np.quantile(g_c, pf0, method="higher")
+        hist.append((kappa_c, H_kappa_c))
 
         if logger:
             log.info(f"Iter {k}: kappa={kappa_c:.3f}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}")
@@ -280,7 +285,7 @@ def RegulaFalsiCVaRCC(
     
     rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
     rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k, "call_secant": True, "nvars": nvars, "ncons": ncons})
-    return rep
+    return rep, hist_slope, hist
 
 # ========================================================
 # ActiveSetInnerLoop: Active-Set Inner Loop for Fixed 𝜅
@@ -396,7 +401,7 @@ def AS_UnitSlopeCVaRCC(
     w_n: list[float] = [w_best]
     
     for k in range(1, max_iter + 1):
-        hist.append((kappa_c, kappa_u))
+        hist.append((kappa_c, H_kappa_c))
 
         if abs(H_kappa_c) <= eps:
             rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
@@ -540,13 +545,20 @@ def AS_RegulaFalsiCVaRCC(
     
     slope = float("nan")
 
+    hist_slope: List[float] = []
+    hist = [(kappa_l, H_kappa_l)]
+
     for k in range(1, max_iter+1):
+        
+
         denom = kappa_u - kappa_l
-        slope = (H_kappa_u - H_kappa_l) / denom if abs(denom) > eps_div else float("nan")
 
         if denom <= eps:
             break
-    
+
+        slope = (H_kappa_u - H_kappa_l) / denom if abs(denom) > eps_div else float("nan")
+        hist_slope.append(slope)
+
         kappa_c = kappa_u - H_kappa_u / slope if abs(slope) > 1e-12 else 0.5 * (kappa_l + kappa_u)
 
         if (
@@ -559,6 +571,7 @@ def AS_RegulaFalsiCVaRCC(
             problem, pf0, kappa_c, Omega, warm, max_inner
         )
         H_kappa_c = np.quantile(g_c, pf0, method="higher")
+        hist.append((kappa_c, H_kappa_c))
 
         if logger:
             log.info(f"Iter {k}: kappa={kappa_c:.3f}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}")
