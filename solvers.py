@@ -27,7 +27,6 @@ def ipopt_solve(model, tee: bool=False):
     s = SolverFactory('ipopt')
     return s.solve(model, tee=tee)
 
-
 # The CVaR/VaR values can be computed either by solving the LP implemented in the following class (VarCvarLPCache) 
 # or via the sorting-based procedure proposed in the paper.
 

@@ -1,22 +1,21 @@
 from __future__ import annotations
 from typing import Dict, Tuple, Any, List, Iterable
 import numpy as np
-import pyomo.environ as pyo
 
 
 from problems import BaseProblem, _all_indices
 from solvers import VarCvarLPCache
-
+from logger import get_logger, format_dict_values
 
 # =============================================================================
 # This part implements the five solution methodologies used in the paper
 #
 # Methodology:
-# 1. UnitSlopeCVaRCC             -> Methodology 1: Unit-Slope
-# 2. SecantCVaRCC                -> Methodology 2: Safeguard Secant 
-# 3. OuterRootFinding_UnitSlope  -> Methodology 3: Unit-Slope-AS
-# 4. OuterRootFinding_Secant     -> Methodology 4: Secant-AS
-# 5. methodology_5_saa           -> Methodology 5: Sample Average Approximation 
+# 1. UnitSlopeCVaRCC        -> Methodology 1: Damped Unit-Slope
+# 2. RegulaFalsiCVaRCC      -> Methodology 2: Safeguard Regula Falsi 
+# 3. AS_UnitSlopeCVaRCC     -> Methodology 3: Unit-Slope-AS
+# 4. AS_RegulaFalsiCVaRCC   -> Methodology 4: Regula Falsi -AS
+# 5. methodology_5_saa      -> Methodology 5: Sample Average Approximation 
 #
 # =============================================================================
 
@@ -35,6 +34,7 @@ def UnitSlopeCVaRCC(
         theta_min: float = 1e-7,
         max_iter: int = 100,
         warm: Any = None,
+        logger: bool = True
     ) -> Dict[str, Any]:
     """
     Solve the CVaR-CC problem using the damped unit-slope acceleration
@@ -74,6 +74,10 @@ def UnitSlopeCVaRCC(
     ValueError
         If damped factor is not in the range (0, 0.5).
     """
+    if logger:
+        log = get_logger("UnitSlopeCVaRCC", level="INFO")
+        log.info(f"Starting UnitSlope for problem {problem.name} with pf0={pf0}, eps={eps}, theta_min={theta_min}, max_iter={max_iter}")
+
     Omega_all = _all_indices(problem)
     n_all = len(list(Omega_all))
     varlp = VarCvarLPCache(n_all, pf0)
@@ -99,9 +103,7 @@ def UnitSlopeCVaRCC(
 
         if abs(H_kappa_c) <= eps:
             rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
-            rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False,
-                    "nvars": nvars,
-                    "ncons": ncons})
+            rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False, "nvars": nvars, "ncons": ncons})
             return rep, hist_slope, hist
 
         if theta < theta_min:
@@ -119,16 +121,17 @@ def UnitSlopeCVaRCC(
         slope = theta
         hist_slope.append(slope)
 
+        # Usefull for Regula-Falsi call
         if H_kappa_c > 0:
             kappa_u = kappa_c
-            H_kappa_u = H_kappa_c
         else:
-            snap_l, obj_l, g_l = snap_c, obj_c, g_c
-            eta_l, cvar_l = eta_c, cvar_c
+            snap_l = snap_c
             kappa_l = kappa_c
-            H_kappa_l = H_kappa_c
 
-        print(f"Iter {k}: kappa={kappa_c}, snap={snap_c}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}, theta={theta:.3f}")
+        if logger:
+            log.info(f"Iter {k}: kappa={kappa_c:.3f}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}, theta={theta:.3f}")
+            log.info(f"         snap={format_dict_values(snap_c)}")
+        
         w_n.append(abs(kappas[-1] - kappa_best))
         # If we do not improve the solution, reduce damping factor
         if w_best <= w_n[-1]:
@@ -139,8 +142,9 @@ def UnitSlopeCVaRCC(
             w_best = w_n[-1]
 
     # REGULA FALSI
-    print(f"Completed {k} of {max_iter} iters. Min damping {theta < theta_min}... Switching to Regula-Falsi")
-    rep = SecantCVaRCC(problem, pf0, eps, kappa_l, kappa_u, tau=tau, max_iter=max_iter, warm=snap_l)
+    if logger:
+        log.info(f"Completed {k} of {max_iter} iters. Min damping reached: {theta < theta_min}. Switching to Regula-Falsi.")
+    rep = RegulaFalsiCVaRCC(problem, pf0, eps, kappa_l, kappa_u, tau=tau, max_iter=max_iter, warm=snap_l)
     k2 = rep.get("iters", 0)
     rep.update({"iters": (k, k2)})
     return rep, hist_slope, hist
@@ -150,7 +154,7 @@ def UnitSlopeCVaRCC(
 # ==========================
 
 
-def SecantCVaRCC(
+def RegulaFalsiCVaRCC(
         problem: BaseProblem,
         pf0: float,   
         eps: float = 1e-6,
@@ -164,6 +168,7 @@ def SecantCVaRCC(
         eta_l: float = None,
         cvar_l: float = None,
         obj_l: float = None,
+        logger: bool = True
     ) -> Dict[str, Any]:
     """
     Safeguard secant CVaR-CC method (Algorithm 1 in the paper). 
@@ -199,6 +204,9 @@ def SecantCVaRCC(
     ValueError
         If damped factor is not in the range (0, 0.5).
     """
+    if logger:
+        log = get_logger("RegulaFalsiCVaRCC", level="INFO")
+        log.info(f"Starting RegulaFalsi for problem {problem.name} with pf0={pf0}, eps={eps}, tau={tau}, max_iter={max_iter}")
 
     if not (0.0 < tau < 0.5):
         raise ValueError("tau must satisfy 0 < tau < 0.5.")
@@ -257,7 +265,9 @@ def SecantCVaRCC(
         eta_c, cvar_c = varlp.solve(np.asarray(g_c))
         H_kappa_c = np.quantile(g_c, pf0, method="higher")
 
-        print(f"Iter {k}: kappa={kappa_c}, snap={snap_c}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}")
+        if logger:
+            log.info(f"Iter {k}: kappa={kappa_c:.3f}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}")
+            log.info(f"         snap={format_dict_values(snap_c)}")
 
         if H_kappa_c > 0:
             kappa_u = kappa_c
@@ -269,10 +279,7 @@ def SecantCVaRCC(
             H_kappa_l = H_kappa_c
     
     rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
-    rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k, "call_secant": True,
-                # "memory": m, 
-                "nvars": nvars,
-                "ncons": ncons})
+    rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k, "call_secant": True, "nvars": nvars, "ncons": ncons})
     return rep
 
 # ========================================================
@@ -286,7 +293,7 @@ def ActiveSetInnerLoop(
         Omega_init: Iterable[int], 
         warm_init: Dict[str, Any],
         max_inner: int,
-        delta: float = 1e-6, 
+        delta: float = 1e-6,
     ) -> Tuple[Dict[str, Any], float, float, set, int, np.ndarray, float]:
     
     Omega = set(Omega_init)
@@ -313,7 +320,7 @@ def ActiveSetInnerLoop(
 # Methodology 3: Unit-Slope-AS
 # ==============================
 
-def OuterRootFinding_UnitSlope(
+def AS_UnitSlopeCVaRCC(
         problem: BaseProblem,
         pf0: float,
         eps: float = 1e-6,
@@ -323,6 +330,7 @@ def OuterRootFinding_UnitSlope(
         theta_0: float = 1.0,
         theta_min: float = 1e-7,
         max_iter: int = 100,
+        logger: bool = True,
     ) -> Dict[str, Any]:
     """
     Solve the CVaR-CC problem using damped unit-slope acceleration with active-set
@@ -360,6 +368,10 @@ def OuterRootFinding_UnitSlope(
     ValueError
         If damped factor is not in the range (0, 0.5).
     """
+    if logger:
+        log = get_logger("AS_UnitSlopeCVaRCC", level="INFO")
+        log.info(f"Start AS UnitSlope for problem {problem.name} with pf0={pf0}, eps={eps}, theta_min={theta_min}, max_iter={max_iter}")
+
     max_inner = 50
 
     warm = problem.deterministic_avg()
@@ -388,9 +400,7 @@ def OuterRootFinding_UnitSlope(
 
         if abs(H_kappa_c) <= eps:
             rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
-            rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False,
-                        "nvars": nvars,
-                        "ncons": ncons})
+            rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False, "nvars": nvars, "ncons": ncons})
             return rep, hist_slope, hist
 
         if theta < theta_min:
@@ -409,17 +419,17 @@ def OuterRootFinding_UnitSlope(
         slope = theta
         hist_slope.append(slope)
 
+        # Useful in case we call Regula-Falsi
         if H_kappa_c > 0:
             kappa_u = kappa_c
-            H_kappa_u = H_kappa_c
 
         else:
-            snap_l, obj_l, g_l = snap_c, obj_c, g_c
-            eta_l, cvar_l = eta_c, cvar_c
             kappa_l = kappa_c
-            H_kappa_l = H_kappa_c
 
-        print(f"Iter {k}: kappa={kappa_c}, snap={snap_c}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}, theta={theta:.3f}")
+        if logger:
+            log.info(f"Iter {k}: kappa={kappa_c:.3f}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}, theta={theta:.3f}")
+            log.info(f"         snap={format_dict_values(snap_c)}")
+
         w_n.append(abs(kappas[-1] - kappa_best))
         # If we do not improve the solution, reduce damping factor
         if w_best <= w_n[-1]:
@@ -429,8 +439,9 @@ def OuterRootFinding_UnitSlope(
             kappa_best = kappa_c
             w_best = w_n[-1]
     
-    print(f"Completed {k} of {max_iter} iters. Min damping {theta < theta_min}... Switching to Regula-Falsi")
-    rep = OuterRootFinding_Secant(problem, pf0, eps, kappa_l, kappa_u, tau, max_iter=max_iter, warm=snap_c)
+    if logger:
+        log.info(f"Completed {k} of {max_iter} iters. Min damping reached: {theta < theta_min}. Switching to Regula-Falsi.")
+    rep = AS_RegulaFalsiCVaRCC(problem, pf0, eps, kappa_l, kappa_u, tau, max_iter=max_iter, warm=snap_c)
     k2 = rep.get("iters", 0)
     rep.update({"iters": (k, k2)})
     return rep, hist_slope, hist
@@ -440,15 +451,16 @@ def OuterRootFinding_UnitSlope(
 # Methodology 4: Secant-AS
 # ==============================
 
-def OuterRootFinding_Secant(
-    problem: BaseProblem, 
-    pf0: float,
-    eps: float = 1e-6,
-    kappa_l: float = 0.0,
-    kappa_u: float = None,
-    tau: float = 0.1,
-    max_iter: int = 100,
-    warm: Any = None
+def AS_RegulaFalsiCVaRCC(
+        problem: BaseProblem, 
+        pf0: float,
+        eps: float = 1e-6,
+        kappa_l: float = 0.0,
+        kappa_u: float = None,
+        tau: float = 0.1,
+        max_iter: int = 100,
+        warm: Any = None,
+        logger: bool = True
     ) -> Dict[str, Any]:
     """
     Safeguard secant CVaR-CC method using active set. 
@@ -482,6 +494,10 @@ def OuterRootFinding_Secant(
     ValueError
         If damped factor is not in the range (0, 0.5).
     """
+    if logger:
+        log = get_logger("AS_RegulaFalsiCVaRCC", level="INFO")
+        log.info(f"Start AS RegulaFalsi for problem {problem.name} with pf0={pf0}, eps={eps}, tau={tau}, max_iter={max_iter}")
+
     if not (0.0 < tau < 0.5):
         raise ValueError("tau must satisfy 0 < tau < 0.5.")
     
@@ -544,7 +560,9 @@ def OuterRootFinding_Secant(
         )
         H_kappa_c = np.quantile(g_c, pf0, method="higher")
 
-        print(f"Iter {k}: kappa={kappa_c}, snap={snap_c}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}")
+        if logger:
+            log.info(f"Iter {k}: kappa={kappa_c:.3f}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}")
+            log.info(f"         snap={format_dict_values(snap_c)}")
 
         if H_kappa_c > 0:
             kappa_u = kappa_c
@@ -556,10 +574,7 @@ def OuterRootFinding_Secant(
             H_kappa_l = H_kappa_c
     
     rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
-    rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k, "call_secant": True,
-                # "memory": m, 
-                "nvars": nvars,
-                "ncons": ncons})
+    rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k, "call_secant": True,"nvars": nvars, "ncons": ncons})
     return rep
 
 
@@ -594,7 +609,6 @@ def methodology_5_saa(problem: BaseProblem, pf0: float) -> Dict[str, Any]:
         "slope": float('nan'),
         "iters": 1,
         "call_secant": False,
-        # "memory": res.get("memory", ""),
         "nvars": res.get("nvars", ""),
         "ncons": res.get("ncons", ""),
     }

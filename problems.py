@@ -14,7 +14,7 @@ from pyomo.environ import (
 import pyomo.environ as pyo
 from scipy.optimize import minimize as scipy_minimize
 
-from solvers import gurobi_solve, ipopt_solve, ipopt_solve
+from solvers import gurobi_solve, ipopt_solve
 
 
 # ==========================

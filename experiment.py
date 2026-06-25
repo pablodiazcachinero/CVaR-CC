@@ -7,8 +7,8 @@ import io
 from dataclasses import dataclass
 from typing import Dict, Any, List
 
-from problems import BaseProblem, Problem1, Problem2, Problem3, Problem4
-from methods import UnitSlopeCVaRCC, SecantCVaRCC, OuterRootFinding_UnitSlope, OuterRootFinding_Secant, methodology_5_saa
+from problems import BaseProblem, Problem1, Problem2, Problem3, Problem4, Problem5
+from methods import UnitSlopeCVaRCC, RegulaFalsiCVaRCC, AS_UnitSlopeCVaRCC, AS_RegulaFalsiCVaRCC, methodology_5_saa
 
 # ==========================
 # CSV HEADER
@@ -22,7 +22,6 @@ COMMON_HEADER = (
     "method","problem","seed","pf0","ne",
     "fobj","x1","x2","VaR","CVaR","slope","iters","time_s",
     "call_secant","nvars","ncons",
-    # "memory",
 )
 
 @dataclass
@@ -31,6 +30,7 @@ class ExperimentConfig:
     pf_vals: List[float]
     ne_vals: List[int]
     csv_path: str = "RESULTS_ALLs.csv"
+    logger: bool = False
 
 
 
@@ -48,6 +48,8 @@ def make_problem(name: str) -> BaseProblem:
         return Problem3()
     if name in ("4", "prob4"):  
         return Problem4()
+    if name in ("5", "prob5"):  
+        return Problem5()
     raise ValueError(f"Unknown problem: {name}")
 
 # ===========================================================================================================
@@ -69,15 +71,15 @@ class ExperimentRunner:
         self.problem.sample_random(seed, ne)
 
         if   method == 1: 
-            out = UnitSlopeCVaRCC(self.problem, pf0)
+            out, self.hist_slope, self.hist = UnitSlopeCVaRCC(self.problem, pf0, logger=self.cfg.logger)
         elif method == 2: 
-            out = SecantCVaRCC(self.problem, pf0)
+            out = RegulaFalsiCVaRCC(self.problem, pf0)
         elif method == 3: 
-            out = OuterRootFinding_UnitSlope(self.problem, pf0)
+            out, self.hist_slope, self.hist = AS_UnitSlopeCVaRCC(self.problem, pf0, logger=self.cfg.logger)
         elif method == 4: 
-            out = OuterRootFinding_Secant(self.problem, pf0)
+            out = AS_RegulaFalsiCVaRCC(self.problem, pf0, logger=self.cfg.logger)
         elif method == 5: 
-            out = methodology_5_saa(self.problem, pf0)
+            out = methodology_5_saa(self.problem, pf0, logger=self.cfg.logger)
         else:
             raise ValueError("Unknown method. Use 1, 2, 3, 4 or 5.")
 
