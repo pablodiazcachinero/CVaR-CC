@@ -73,11 +73,11 @@ class ExperimentRunner:
         if   method == 1: 
             out, self.hist_slope, self.hist = UnitSlopeCVaRCC(self.problem, pf0, logger=self.cfg.logger)
         elif method == 2: 
-            out = RegulaFalsiCVaRCC(self.problem, pf0)
+            out, self.hist_slope, self.hist = RegulaFalsiCVaRCC(self.problem, pf0)
         elif method == 3: 
             out, self.hist_slope, self.hist = AS_UnitSlopeCVaRCC(self.problem, pf0, logger=self.cfg.logger)
         elif method == 4: 
-            out = AS_RegulaFalsiCVaRCC(self.problem, pf0, logger=self.cfg.logger)
+            out, self.hist_slope, self.hist = AS_RegulaFalsiCVaRCC(self.problem, pf0, logger=self.cfg.logger)
         elif method == 5: 
             out = methodology_5_saa(self.problem, pf0, logger=self.cfg.logger)
         else:
