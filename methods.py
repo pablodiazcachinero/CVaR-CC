@@ -588,7 +588,7 @@ def AS_RegulaFalsiCVaRCC(
     
     rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
     rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k, "call_secant": True,"nvars": nvars, "ncons": ncons})
-    return rep
+    return rep, hist_slope, hist
 
 
 # =============================================
