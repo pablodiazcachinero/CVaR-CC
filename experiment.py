@@ -79,7 +79,7 @@ class ExperimentRunner:
         elif method == 4: 
             out, self.hist_slope, self.hist = AS_RegulaFalsiCVaRCC(self.problem, pf0, logger=self.cfg.logger)
         elif method == 5: 
-            out = methodology_5_saa(self.problem, pf0, logger=self.cfg.logger)
+            out = methodology_5_saa(self.problem, pf0)
         else:
             raise ValueError("Unknown method. Use 1, 2, 3, 4 or 5.")
 
