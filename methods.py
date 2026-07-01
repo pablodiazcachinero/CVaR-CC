@@ -272,7 +272,7 @@ def RegulaFalsiCVaRCC(
 
         if logger:
             log.info(f"Iter {k}: kappa={kappa_c:.3f}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}")
-            log.info(f"         snap={format_dict_values(snap_c)}")
+            # log.info(f"         snap={format_dict_values(snap_c)}")
 
         if H_kappa_c > 0:
             kappa_u = kappa_c
@@ -433,7 +433,7 @@ def AS_UnitSlopeCVaRCC(
 
         if logger:
             log.info(f"Iter {k}: kappa={kappa_c:.3f}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}, theta={theta:.3f}")
-            log.info(f"         snap={format_dict_values(snap_c)}")
+            # log.info(f"         snap={format_dict_values(snap_c)}")
 
         w_n.append(abs(kappas[-1] - kappa_best))
         # If we do not improve the solution, reduce damping factor
@@ -575,7 +575,7 @@ def AS_RegulaFalsiCVaRCC(
 
         if logger:
             log.info(f"Iter {k}: kappa={kappa_c:.3f}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}")
-            log.info(f"         snap={format_dict_values(snap_c)}")
+            # log.info(f"         snap={format_dict_values(snap_c)}")
 
         if H_kappa_c > 0:
             kappa_u = kappa_c
