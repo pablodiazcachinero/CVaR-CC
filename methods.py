@@ -101,11 +101,6 @@ def UnitSlopeCVaRCC(
     for k in range(1, max_iter+1):
         hist.append((kappa_c, H_kappa_c))
 
-        if abs(H_kappa_c) <= eps:
-            rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
-            rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False, "nvars": nvars, "ncons": ncons})
-            return rep, hist_slope, hist
-
         if theta < theta_min:
             break
 
@@ -140,6 +135,11 @@ def UnitSlopeCVaRCC(
         else:
             kappa_best = kappa_c
             w_best = w_n[-1]
+        
+        if abs(H_kappa_c) <= eps:
+            rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
+            rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False, "nvars": nvars, "ncons": ncons})
+            return rep, hist_slope, hist
 
     # REGULA FALSI
     if logger:
@@ -248,11 +248,12 @@ def RegulaFalsiCVaRCC(
     hist_slope: List[float] = []
     hist = [(kappa_l, H_kappa_l)]
 
+    H_kappa_c = H_kappa_l
+    eta_c, cvar_c = eta_l, cvar_l
+    snap_c, obj_c = snap_l, obj_l
+
     for k in range(1, max_iter+1):
         denom = kappa_u - kappa_l
-        
-        if denom <= eps:
-            break
 
         slope = (H_kappa_u - H_kappa_l) / denom if abs(denom) > 1e-12 else float('nan')
         hist_slope.append(slope)
@@ -278,13 +279,14 @@ def RegulaFalsiCVaRCC(
             kappa_u = kappa_c
             H_kappa_u = H_kappa_c
         else:
-            snap_l, obj_l, g_l = snap_c, obj_c, g_c
-            eta_l, cvar_l = eta_c, cvar_c
             kappa_l = kappa_c
             H_kappa_l = H_kappa_c
+
+        if abs(H_kappa_c) <= eps:
+            break
     
-    rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
-    rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k, "call_secant": True, "nvars": nvars, "ncons": ncons})
+    rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
+    rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": True, "nvars": nvars, "ncons": ncons})
     return rep, hist_slope, hist
 
 # ========================================================
@@ -403,11 +405,6 @@ def AS_UnitSlopeCVaRCC(
     for k in range(1, max_iter + 1):
         hist.append((kappa_c, H_kappa_c))
 
-        if abs(H_kappa_c) <= eps:
-            rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
-            rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False, "nvars": nvars, "ncons": ncons})
-            return rep, hist_slope, hist
-
         if theta < theta_min:
             break
     
@@ -443,6 +440,11 @@ def AS_UnitSlopeCVaRCC(
         else:
             kappa_best = kappa_c
             w_best = w_n[-1]
+
+        if abs(H_kappa_c) <= eps:
+            rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
+            rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False, "nvars": nvars, "ncons": ncons})
+            return rep, hist_slope, hist
     
     if logger:
         log.info(f"Completed {k} of {max_iter} iters. Min damping reached: {theta < theta_min}. Switching to Regula-Falsi.")
@@ -548,13 +550,12 @@ def AS_RegulaFalsiCVaRCC(
     hist_slope: List[float] = []
     hist = [(kappa_l, H_kappa_l)]
 
+    H_kappa_c = H_kappa_l
+    eta_c, cvar_c = eta_l, cvar_l
+    snap_c, obj_c = snap_l, obj_l
+
     for k in range(1, max_iter+1):
-        
-
         denom = kappa_u - kappa_l
-
-        if denom <= eps:
-            break
 
         slope = (H_kappa_u - H_kappa_l) / denom if abs(denom) > eps_div else float("nan")
         hist_slope.append(slope)
@@ -581,13 +582,14 @@ def AS_RegulaFalsiCVaRCC(
             kappa_u = kappa_c
             H_kappa_u = H_kappa_c
         else:
-            snap_l, obj_l, g_l = snap_c, obj_c, g_c
-            eta_l, cvar_l = eta_c, cvar_c
             kappa_l = kappa_c
             H_kappa_l = H_kappa_c
+        
+        if abs(H_kappa_c) <= eps:
+            break
     
-    rep = problem.report(snap_l, eta_l, cvar_l, obj_l)
-    rep.update({"VaR": eta_l, "CVaR": cvar_l, "slope": slope, "iters": k, "call_secant": True,"nvars": nvars, "ncons": ncons})
+    rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
+    rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": True,"nvars": nvars, "ncons": ncons})
     return rep, hist_slope, hist
 
 

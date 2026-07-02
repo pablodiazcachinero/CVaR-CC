@@ -12,7 +12,7 @@ from pyomo.environ import (
 
 def gurobi_solve(model, tee: bool=False):
     s = SolverFactory('gurobi')
-    s.options['Threads']        = 4
+    s.options['Threads']        = 0
     s.options['NodeLimit']      = 1000000000
     s.options['TimeLimit']      = 36000
     s.options['MIPFocus']       = 1
@@ -20,7 +20,7 @@ def gurobi_solve(model, tee: bool=False):
     s.options['NumericFocus']   = 3
     s.options['Method']         = -1
     s.options['MipGap']         = 0.0
-    s.options['OptimalityTol']  = 1e-9
+    s.options['OptimalityTol']  = 1e-6
     return s.solve(model, tee=tee)
 
 def ipopt_solve(model, tee: bool=False):
