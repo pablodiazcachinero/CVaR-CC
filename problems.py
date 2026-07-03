@@ -183,7 +183,8 @@ class Problem1(BaseProblem):
                 # "memory": m,
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
                 "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
-                "CC_prob": np.mean(g_vals <= 0)}
+                "CC_prob": np.mean(g_vals <= 0),
+                "H": np.quantile(g_vals, alpha, method="higher")}
 
 
 # ==========================
@@ -273,7 +274,8 @@ class Problem2(BaseProblem):
                 # "memory": m,
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
                 "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
-                "CC_prob": np.mean(g_vals <= 0)}
+                "CC_prob": np.mean(g_vals <= 0), 
+                "H": np.quantile(g_vals, alpha, method="higher")}
 
 
 # ==========================
@@ -368,7 +370,8 @@ class Problem3(BaseProblem):
                 # "memory": m,
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
                 "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
-                "CC_prob": np.mean(g_vals <= 0)}
+                "CC_prob": np.mean(g_vals <= 0), 
+                "H": np.quantile(g_vals, alpha, method="higher")}
 
 
 # ==========================
@@ -556,7 +559,8 @@ class Problem4(BaseProblem):
                 # "memory": m,
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
                 "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
-                "CC_prob": np.mean(g_vals <= 0)}
+                "CC_prob": np.mean(g_vals <= 0), 
+                "H": np.quantile(g_vals, alpha, method="higher")}
 
 
 class Problem5(BaseProblem):

@@ -139,7 +139,7 @@ def UnitSlopeCVaRCC(
         if abs(H_kappa_c) <= eps:
             cc_prob = np.mean(g_c <= 0)
             rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
-            rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False, "nvars": nvars, "ncons": ncons, "CC_prob": cc_prob})
+            rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False, "nvars": nvars, "ncons": ncons, "CC_prob": cc_prob, "H": H_kappa_c})
             return rep, hist_slope, hist
 
     # REGULA FALSI
@@ -288,7 +288,7 @@ def RegulaFalsiCVaRCC(
     
     cc_prob = np.mean(g_c <= 0)
     rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
-    rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": True, "nvars": nvars, "ncons": ncons, "CC_prob": cc_prob})
+    rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": True, "nvars": nvars, "ncons": ncons, "CC_prob": cc_prob, "H": H_kappa_c})
     return rep, hist_slope, hist
 
 # ========================================================
@@ -446,7 +446,7 @@ def AS_UnitSlopeCVaRCC(
         if abs(H_kappa_c) <= eps:
             cc_prob = np.mean(g_c <= 0)
             rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
-            rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False, "nvars": nvars, "ncons": ncons, "CC_prob": cc_prob})
+            rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False, "nvars": nvars, "ncons": ncons, "CC_prob": cc_prob, "H": H_kappa_c})
             return rep, hist_slope, hist
     
     if logger:
@@ -593,7 +593,7 @@ def AS_RegulaFalsiCVaRCC(
     
     cc_prob = np.mean(g_c <= 0)
     rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
-    rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": True,"nvars": nvars, "ncons": ncons, "CC_prob": cc_prob})
+    rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": True,"nvars": nvars, "ncons": ncons, "CC_prob": cc_prob, "H": H_kappa_c})
     return rep, hist_slope, hist
 
 
