@@ -129,7 +129,7 @@ def UnitSlopeCVaRCC(
             kappa_l = kappa_c
 
         if logger:
-            log.info(f"Iter {k}: kappa={kappa_c:.3f}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}, theta={theta:.3f}")
+            log.info(f"Iter {k}: kappa={kappa_c:.4f}, H(kappa_c)={H_kappa_c:.4f}, eta_c={eta_c:.4f}, cvar_c={cvar_c:.4f}, slope={slope:.4f}, theta={theta:.4f}")
             log.info(f"         snap={format_dict_values(snap_c)}")
         
         w_n.append(abs(kappas[-1] - kappa_best))
