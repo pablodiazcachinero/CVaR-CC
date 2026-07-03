@@ -182,7 +182,8 @@ class Problem1(BaseProblem):
         return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": eta_opt, "CVaR": cvar, 
                 # "memory": m,
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
-                "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True))}
+                "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
+                "CC_prob": np.mean(g_vals <= 0)}
 
 
 # ==========================
@@ -271,7 +272,8 @@ class Problem2(BaseProblem):
         return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": eta_opt, "CVaR": cvar, 
                 # "memory": m,
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
-                "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True))}
+                "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
+                "CC_prob": np.mean(g_vals <= 0)}
 
 
 # ==========================
@@ -365,7 +367,8 @@ class Problem3(BaseProblem):
         return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": eta_opt, "CVaR": cvar, 
                 # "memory": m,
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
-                "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True))}
+                "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
+                "CC_prob": np.mean(g_vals <= 0)}
 
 
 # ==========================
@@ -552,7 +555,8 @@ class Problem4(BaseProblem):
         return {"fobj": fobj, "VaR": eta_opt, "CVaR": cvar_opt, 
                 # "memory": m,
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
-                "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True))}
+                "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
+                "CC_prob": np.mean(g_vals <= 0)}
 
 
 class Problem5(BaseProblem):
