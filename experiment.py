@@ -21,7 +21,7 @@ from methods import UnitSlopeCVaRCC, RegulaFalsiCVaRCC, AS_UnitSlopeCVaRCC, AS_R
 COMMON_HEADER = (
     "method","problem","seed","pf0","ne",
     "fobj","x1","x2","VaR","CVaR","slope","iters","time_s",
-    "call_secant","nvars","ncons",
+    "call_secant","nvars","ncons","CC_prob"
 )
 
 @dataclass
@@ -109,9 +109,9 @@ class ExperimentRunner:
                         "iters": rec.get("iters",""),
                         "time_s": rec.get("time_s",""),
                         "call_secant": rec.get("call_secant",""),
-                        # "memory": rec.get("memory",""),
                         "nvars": rec.get("nvars",""),
                         "ncons": rec.get("ncons",""),
+                        "CC_prob": rec.get("CC_prob",""),
                     }
 
                     with csv_path.open("a", newline="") as f:

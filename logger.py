@@ -49,7 +49,7 @@ def get_logger(
 
     return logger
 
-def format_dict_values(d: dict, decimals: int = 2) -> str:
+def format_dict_values(d: dict, decimals: int = 16) -> str:
     return ", ".join(
         f"{key}={value:.{decimals}f}"
         for key, value in d.items()

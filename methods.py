@@ -137,8 +137,9 @@ def UnitSlopeCVaRCC(
             w_best = w_n[-1]
         
         if abs(H_kappa_c) <= eps:
+            cc_prob = np.mean(g_c <= 0)
             rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
-            rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False, "nvars": nvars, "ncons": ncons})
+            rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False, "nvars": nvars, "ncons": ncons, "CC_prob": cc_prob})
             return rep, hist_slope, hist
 
     # REGULA FALSI
@@ -285,8 +286,9 @@ def RegulaFalsiCVaRCC(
         if abs(H_kappa_c) <= eps:
             break
     
+    cc_prob = np.mean(g_c <= 0)
     rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
-    rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": True, "nvars": nvars, "ncons": ncons})
+    rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": True, "nvars": nvars, "ncons": ncons, "CC_prob": cc_prob})
     return rep, hist_slope, hist
 
 # ========================================================
@@ -442,8 +444,9 @@ def AS_UnitSlopeCVaRCC(
             w_best = w_n[-1]
 
         if abs(H_kappa_c) <= eps:
+            cc_prob = np.mean(g_c <= 0)
             rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
-            rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False, "nvars": nvars, "ncons": ncons})
+            rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False, "nvars": nvars, "ncons": ncons, "CC_prob": cc_prob})
             return rep, hist_slope, hist
     
     if logger:
@@ -588,8 +591,9 @@ def AS_RegulaFalsiCVaRCC(
         if abs(H_kappa_c) <= eps:
             break
     
+    cc_prob = np.mean(g_c <= 0)
     rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
-    rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": True,"nvars": nvars, "ncons": ncons})
+    rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": True,"nvars": nvars, "ncons": ncons, "CC_prob": cc_prob})
     return rep, hist_slope, hist
 
 
