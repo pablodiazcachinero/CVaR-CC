@@ -99,7 +99,7 @@ def UnitSlopeCVaRCC(
     w_n: list[float] = [w_best]
 
     for k in range(1, max_iter+1):
-        hist.append((kappa_c, H_kappa_c))
+        hist.append((kappa_best, H_kappa_best))
 
         if theta < theta_min:
             break
@@ -402,7 +402,7 @@ def AS_UnitSlopeCVaRCC(
     w_n: list[float] = [w_best]
     
     for k in range(1, max_iter + 1):
-        hist.append((kappa_c, H_kappa_c))
+        hist.append((kappa_best, H_kappa_best))
 
         if theta < theta_min:
             break
@@ -434,7 +434,7 @@ def AS_UnitSlopeCVaRCC(
             theta = 0.5 * theta
         # If we improve the sol, update the best kappa and best error
         else:
-            kappa_best = kappa_c
+            kappa_best, H_kappa_best = kappa_c, H_kappa_c
             w_best = w_n[-1]
 
         if abs(H_kappa_c) <= eps:
