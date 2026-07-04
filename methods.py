@@ -85,34 +85,31 @@ def UnitSlopeCVaRCC(
     # Incumbent solution initialization
     snap_c, _, obj_c, g_c, nvars, ncons = problem.SolveMaster(Omega_all, kappa_c, pf0, warm)
     eta_c, cvar_c = varlp.solve(np.asarray(g_c))
-    H_kappa_c = np.quantile(g_c, pf0, method="higher")
+    H_kappa_c = np.quantile(g_c, pf0, method="inverted_cdf")
 
     slope = float('nan')
 
     # hist: List[float] = [(kappa_l, kappa_u)]
     hist_slope: List[float] = []
     theta = theta_0
-    kappa_best = kappa_c
+    kappa_best, H_kappa_best = kappa_c, H_kappa_c
     kappas = [kappa_best]
     hist = []
     w_best = np.inf
     w_n: list[float] = [w_best]
 
     for k in range(1, max_iter+1):
-        hist.append((kappa_c, H_kappa_c))
+        hist.append((kappa_best, H_kappa_best))
 
         if theta < theta_min:
             break
 
-        kappa_c = kappa_c - theta * H_kappa_c
+        kappa_c = kappa_best - theta * H_kappa_best
         kappas.append(kappa_c)
-        
-        # if kappa_c <= kappa_c or kappa_c >= kappa_u:
-        #     kappa_c = 0.5 * (kappa_c + kappa_u)
 
         snap_c, _, obj_c, g_c, nvars, ncons = problem.SolveMaster(Omega_all, kappa_c, pf0, snap_c)
         eta_c, cvar_c = varlp.solve(np.asarray(g_c))
-        H_kappa_c = np.quantile(g_c, pf0, method="higher")
+        H_kappa_c = np.quantile(g_c, pf0, method="inverted_cdf")
         slope = theta
         hist_slope.append(slope)
 
@@ -133,7 +130,7 @@ def UnitSlopeCVaRCC(
             theta = 0.5 * theta
         # If we improve the sol, update the best kappa and best error
         else:
-            kappa_best = kappa_c
+            kappa_best, H_kappa_best = kappa_c, H_kappa_c
             w_best = w_n[-1]
         
         if abs(H_kappa_c) <= eps:
@@ -223,24 +220,24 @@ def RegulaFalsiCVaRCC(
     if H_kappa_l is None:
         snap_l, _, obj_l, g_l, nvars, ncons = problem.SolveMaster(Omega_all, kappa_l, pf0, warm)
         eta_l, cvar_l = varlp.solve(np.asarray(g_l))
-        H_kappa_l = np.quantile(g_l, pf0, method="higher")
+        H_kappa_l = np.quantile(g_l, pf0, method="inverted_cdf")
 
     # Automatic selection of kappa_u if not provided
     if kappa_u is None:
         kappa_u = - H_kappa_l
         snap_u, _, obj_u, g_u, _, _ = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
         eta_u, cvar_u = varlp.solve(np.asarray(g_u))
-        H_kappa_u = np.quantile(g_u, pf0, method="higher")
+        H_kappa_u = np.quantile(g_u, pf0, method="inverted_cdf")
         while H_kappa_u <= 0:
             kappa_u = kappa_u * 2
             snap_u, _, obj_u, g_u, _, _ = problem.SolveMaster(Omega_all, kappa_u, pf0, snap_u)
             eta_u, cvar_u = varlp.solve(np.asarray(g_u))
-            H_kappa_u = np.quantile(g_u, pf0, method="higher")
+            H_kappa_u = np.quantile(g_u, pf0, method="inverted_cdf")
     else:
         if H_kappa_u is None:
             snap_u, _, obj_u, g_u, _, _ = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
             eta_u, cvar_u = varlp.solve(np.asarray(g_u))
-            H_kappa_u = np.quantile(g_u, pf0, method="higher")
+            H_kappa_u = np.quantile(g_u, pf0, method="inverted_cdf")
 
     if H_kappa_l > 0 or H_kappa_u <= 0:
         raise ValueError("Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u).")
@@ -269,7 +266,7 @@ def RegulaFalsiCVaRCC(
 
         snap_c, _, obj_c, g_c, nvars, ncons = problem.SolveMaster(Omega_all, kappa_c, pf0, snap_l)
         eta_c, cvar_c = varlp.solve(np.asarray(g_c))
-        H_kappa_c = np.quantile(g_c, pf0, method="higher")
+        H_kappa_c = np.quantile(g_c, pf0, method="inverted_cdf")
         hist.append((kappa_c, H_kappa_c))
 
         if logger:
@@ -312,7 +309,7 @@ def ActiveSetInnerLoop(
         it += 1
         snapshot, eta_k, obj_k, gvals, nvars, ncons = problem.SolveMaster(Omega, kappa, alpha, warm)
         eta_check, cvar_check = VarCvarLPCache(len(gvals), alpha).solve(gvals)
-        H_check = np.quantile(gvals, alpha, method="higher")
+        H_check = np.quantile(gvals, alpha, method="inverted_cdf")
         new_idx = set(np.where(gvals >= H_check - delta)[0])
         prev_len = len(Omega)
         Omega.update(new_idx)
@@ -392,34 +389,31 @@ def AS_UnitSlopeCVaRCC(
     snap_c, eta_c, obj_c, Omega, _, g_c, cvar_c, nvars, ncons = ActiveSetInnerLoop(
         problem, pf0, kappa_c, Omega, warm, max_inner
     )
-    H_kappa_c = np.quantile(g_c, pf0, method="higher")
+    H_kappa_c = np.quantile(g_c, pf0, method="inverted_cdf")
 
     slope = float("nan")
 
     hist_slope: List[float] = []
     theta = theta_0
-    kappa_best = kappa_c
+    kappa_best, H_kappa_best = kappa_c, H_kappa_c
     kappas = [kappa_best]
     hist = []
     w_best = np.inf
     w_n: list[float] = [w_best]
     
     for k in range(1, max_iter + 1):
-        hist.append((kappa_c, H_kappa_c))
+        hist.append((kappa_best, H_kappa_best))
 
         if theta < theta_min:
             break
     
-        kappa_c = kappa_c - theta * H_kappa_c
+        kappa_c = kappa_best - theta * H_kappa_best
         kappas.append(kappa_c)
-
-        # if kappa_c <= kappa_l or kappa_c >= kappa_u:
-        #     kappa_c = 0.5 * (kappa_l + kappa_u)
         
         snap_c, eta_c, obj_c, Omega, _, g_c, cvar_c, nvars, ncons = ActiveSetInnerLoop(
             problem, pf0, kappa_c, Omega, snap_c, max_inner
         )
-        H_kappa_c = np.quantile(g_c, pf0, method="higher")
+        H_kappa_c = np.quantile(g_c, pf0, method="inverted_cdf")
         slope = theta
         hist_slope.append(slope)
 
@@ -440,7 +434,7 @@ def AS_UnitSlopeCVaRCC(
             theta = 0.5 * theta
         # If we improve the sol, update the best kappa and best error
         else:
-            kappa_best = kappa_c
+            kappa_best, H_kappa_best = kappa_c, H_kappa_c
             w_best = w_n[-1]
 
         if abs(H_kappa_c) <= eps:
@@ -525,25 +519,25 @@ def AS_RegulaFalsiCVaRCC(
     snap_l, eta_l, obj_l, Omega, _, g_l, cvar_l, nvars, ncons = ActiveSetInnerLoop(
         problem, pf0, kappa_l, Omega, warm, max_inner
     )
-    H_kappa_l = np.quantile(g_l, pf0, method="higher")
+    H_kappa_l = np.quantile(g_l, pf0, method="inverted_cdf")
     # Automatic selection of kappa_u if not provided
     if kappa_u is None:
         kappa_u = - eta_l
         snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u, _, _ = ActiveSetInnerLoop(
             problem, pf0, kappa_u, Omega, snap_l, max_inner
         )
-        H_kappa_u = np.quantile(g_u, pf0, method="higher")
+        H_kappa_u = np.quantile(g_u, pf0, method="inverted_cdf")
         while H_kappa_u <= 0:
             kappa_u = kappa_u * 2
             snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u, _, _ = ActiveSetInnerLoop(
                 problem, pf0, kappa_u, Omega, snap_l, max_inner
             )
-            H_kappa_u = np.quantile(g_u, pf0, method="higher")
+            H_kappa_u = np.quantile(g_u, pf0, method="inverted_cdf")
     else:
         snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u, _, _ = ActiveSetInnerLoop(
             problem, pf0, kappa_u, Omega, snap_l, max_inner
         )
-        H_kappa_u = np.quantile(g_u, pf0, method="higher")
+        H_kappa_u = np.quantile(g_u, pf0, method="inverted_cdf")
 
     if H_kappa_l > 0 or H_kappa_u <= 0:
         raise ValueError("Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u).")
@@ -574,7 +568,7 @@ def AS_RegulaFalsiCVaRCC(
         snap_c, eta_c, obj_c, Omega, _, g_c, cvar_c, nvars, ncons = ActiveSetInnerLoop(
             problem, pf0, kappa_c, Omega, warm, max_inner
         )
-        H_kappa_c = np.quantile(g_c, pf0, method="higher")
+        H_kappa_c = np.quantile(g_c, pf0, method="inverted_cdf")
         hist.append((kappa_c, H_kappa_c))
 
         if logger:
