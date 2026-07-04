@@ -630,6 +630,8 @@ def methodology_5_saa(problem: BaseProblem, pf0: float) -> Dict[str, Any]:
         "call_secant": False,
         "nvars": res.get("nvars", ""),
         "ncons": res.get("ncons", ""),
+        "CC_prob": res.get("CC_prob", ""),
+        "H": res.get("H", "")
     }
     return out
 
