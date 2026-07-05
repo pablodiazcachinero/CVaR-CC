@@ -142,7 +142,7 @@ def UnitSlopeCVaRCC(
     # REGULA FALSI
     if logger:
         log.info(f"Completed {k} of {max_iter} iters. Min damping reached: {theta < theta_min}. Switching to Regula-Falsi.")
-    rep = RegulaFalsiCVaRCC(problem, pf0, eps, kappa_l, kappa_u, tau=tau, max_iter=max_iter, warm=snap_l)
+    rep, hist_slope, hist = RegulaFalsiCVaRCC(problem, pf0, eps, kappa_l, kappa_u, tau=tau, max_iter=max_iter, warm=snap_l)
     k2 = rep.get("iters", 0)
     rep.update({"iters": (k, k2)})
     return rep, hist_slope, hist
@@ -445,7 +445,7 @@ def AS_UnitSlopeCVaRCC(
     
     if logger:
         log.info(f"Completed {k} of {max_iter} iters. Min damping reached: {theta < theta_min}. Switching to Regula-Falsi.")
-    rep = AS_RegulaFalsiCVaRCC(problem, pf0, eps, kappa_l, kappa_u, tau, max_iter=max_iter, warm=snap_c)
+    rep, hist_slope, hist = AS_RegulaFalsiCVaRCC(problem, pf0, eps, kappa_l, kappa_u, tau, max_iter=max_iter, warm=snap_c)
     k2 = rep.get("iters", 0)
     rep.update({"iters": (k, k2)})
     return rep, hist_slope, hist
