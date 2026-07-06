@@ -127,6 +127,7 @@ def UnitSlopeCVaRCC(
         w_n.append(abs(kappas[-1] - kappa_best))
         # If we do not improve the solution, reduce damping factor
         if w_best <= w_n[-1]:
+        # if abs(H_kappa_best) < abs(H_kappa_c):
             theta = 0.5 * theta
         # If we improve the sol, update the best kappa and best error
         else:
@@ -228,7 +229,7 @@ def RegulaFalsiCVaRCC(
         snap_u, _, obj_u, g_u, _, _ = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
         eta_u, cvar_u = varlp.solve(np.asarray(g_u))
         H_kappa_u = np.quantile(g_u, pf0, method="higher")
-        while H_kappa_u <= 0:
+        while H_kappa_u <= 1e-6:
             kappa_u = kappa_u * 2
             snap_u, _, obj_u, g_u, _, _ = problem.SolveMaster(Omega_all, kappa_u, pf0, snap_u)
             eta_u, cvar_u = varlp.solve(np.asarray(g_u))
@@ -527,7 +528,7 @@ def AS_RegulaFalsiCVaRCC(
             problem, pf0, kappa_u, Omega, snap_l, max_inner
         )
         H_kappa_u = np.quantile(g_u, pf0, method="higher")
-        while H_kappa_u <= 0:
+        while H_kappa_u <= 1e-6:
             kappa_u = kappa_u * 2
             snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u, _, _ = ActiveSetInnerLoop(
                 problem, pf0, kappa_u, Omega, snap_l, max_inner
