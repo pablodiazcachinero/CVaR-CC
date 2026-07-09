@@ -265,6 +265,276 @@ def DampedUnitSlopeCVaRCC(
             )
 
 
+def ActiveSetCG(
+    problem: BaseProblem,
+    pf0: float,
+    kappa: float,
+    Omega: Iterable[int],
+    warm: Any = None,
+    max_iter: int = 100,
+    log: Any = None,
+) -> Tuple[Dict[str, Any], float, float, Iterable, int, np.ndarray, float, int, int]:
+    """
+    Parameters
+    ----------
+    problem : BaseProblem
+        _description_
+    pf0 : float
+        _description_
+    kappa : float
+        _description_
+    Omega : Iterable[int]
+        _description_
+    warm : Any, optional
+        _description_, by default None
+    max_iter : int, optional
+        _description_, by default 100
+    log : Any, optional
+        _description_, by default None
+
+    Returns
+    -------
+    Tuple[Dict[str, Any], float, float, Iterable, int, np.ndarray, float, int, int]
+        _description_
+    """
+
+    if getattr(problem, "ne", None) is not None:
+        ne_problem = problem.ne
+    if getattr(problem, "S",  None) is not None:
+        ne_problem = problem.S
+    Omega = set(Omega)
+    warm = dict(warm) if warm is not None else None
+
+    # Apply active set method
+    r = 0
+    while r < max_iter:
+        r += 1
+        if log is not None: 
+            log.info(f"Active set method iter {r}: Active scen {len(list(Omega))} of {ne_problem} scenarios.")
+        # g_r is the losses over the full scenario set
+        warm, _, obj_r, g_r, nvars_r, ncons_r = problem.SolveMaster(Omega, kappa, pf0, warm=warm)
+
+        eta_r, cvar_r = VarCvarLPCache(ne_problem, pf0).solve(g_r)
+        H_r = np.quantile(g_r, pf0, method="inverted_cdf")
+
+        if cvar_r <= kappa:
+            return warm, H_r, obj_r, Omega, r, g_r, cvar_r, nvars_r, ncons_r
+        else:
+            # Sort losses in decreasing order
+            sorted_scen = -np.sort(-g_r)
+            # Argmax return the first index where True
+            idx_m = np.argmax(np.cumsum(np.ones(ne_problem)) / ne_problem >= 1-pf0)
+            tail_scen = set(np.where(g_r >= sorted_scen[idx_m])[0])
+            Omega.update(tail_scen)
+        
+
+def CVaRCC(
+    problem: BaseProblem,
+    pf0: float,
+    eps_h: float = 1e-6,
+    eps_k: float = 1e-6,
+    kappa_l: float = 0.0,
+    kappa_u: float = None,
+    unit_slope: bool = True,
+    AS: bool = True,
+    theta_min: float = 1e-3,
+    max_iter: int = 50,
+    warm: Any = None,
+    logger: bool = True,
+) -> Dict[str, Any]:
+    
+    if logger:
+        log = get_logger("CVaRCC", level="INFO")
+        log.info(f"Starting CVaRCC for problem {problem.name}")
+        log.info("-"*50)
+        log.info(f"Config: Unit-Slope: {unit_slope}, Active-Set: {AS}")
+        log.info(f"pf0={pf0}, eps_h={eps_h}, eps_k={eps_k}, max_iter={max_iter}")
+        log.info("-"*50)
+
+    # Fix scenarios used (ALL)
+    if AS:
+        warm = problem.deterministic_avg()
+        g0 = problem.eval_g(warm)
+        sorted_scen = -np.sort(-g0)
+        idx_m = np.argmax(np.cumsum(np.ones_like(g0)) / len(g0) >= 1-pf0)
+        Omega = set(np.where(-g0 >= sorted_scen[idx_m])[0])
+    else:
+        Omega = _all_indices(problem)
+
+    # Solve for lower bound
+    x_kappa_l, H_l, obj_l, Omega_l, r_l, g_l, cvar_l, nvars_l, ncons_l = ActiveSetCG(
+        problem = problem,
+        pf0 = pf0,
+        kappa = kappa_l,
+        Omega = Omega,
+        warm = warm,
+        max_iter = 100,
+        log = log if logger else None,
+    )
+    # Solve for upper bound
+    x_kappa_u, H_u, obj_u, Omega_u, r_u, g_u, cvar_u, nvars_u, ncons_u = ActiveSetCG(
+        problem = problem,
+        pf0 = pf0,
+        kappa = kappa_u,
+        Omega = Omega_l,
+        warm = warm,
+        max_iter = 100,
+        log = log if logger else None,
+    )
+
+    Omega = Omega_u
+
+    if logger:
+        log.info("Initial bracket:")
+        log.info(f"    kappa_l={kappa_l:.7f}, H(kappa_l)={H_l:.7f}, cvar_l={cvar_l:.4f}, |Omega|={len(Omega_l)}")
+        log.info(f"    kappa_u={kappa_u:.7f}, H(kappa_u)={H_u:.7f}, cvar_u={cvar_u:.4f}, |Omega|={len(Omega_u)}")
+
+    if H_l > 0 or H_u <= 0:
+        raise ValueError(f"Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u). H_l = {H_l}, H_u = {H_u}")
+    
+    # Update safe incumbent
+    x_safe, kappa_safe, H_safe = x_kappa_l, kappa_l, H_l
+    cvar_safe, g_safe = cvar_l, g_l
+
+    if abs(H_l) <= eps_h:
+        cc_prob = np.mean(g_l <= 0)
+        rep = problem.report(x_kappa_l, H_l, cvar_l, obj_l)
+        rep.update({
+            "VaR": H_l, "CVaR": cvar_l, "slope": float('nan'),
+            "iters": 0, "call_secant": False, "nvars": nvars_l,
+            "ncons": ncons_l, "CC_prob": cc_prob, "H": H_l,
+            "kappa": kappa_l
+        })
+        return rep
+    
+    n = 0
+    # Use to warm-start
+    x_kappa_c, kappa_c, H_C = x_kappa_l, kappa_l, H_l
+    if unit_slope:
+        # Theta arrays [1, 1/2, 1/4, ..., theta_min]
+        theta_arrays = np.array([1.0 * (0.5 ** i) for i in range(int(np.floor(np.log2(1/theta_min))) + 1)])
+
+    while kappa_u - kappa_l > eps_k and n < max_iter:
+        n += 1
+
+        w_old = kappa_u - kappa_l
+
+        if unit_slope:
+            # Trial kappa inside bracket
+            kappa_trial_list = kappa_c - theta_arrays * H_C
+
+            # Boolean mask: values inside bracket
+            inside = (kappa_trial_list > kappa_l) & (kappa_trial_list < kappa_u)
+
+            # Check if at least one theta satisfies the condition
+            if not np.any(inside):
+                if logger:
+                    log.info(f"Iter {n}: No kappa_trial satisfy the bracket condtion for any theta., kappa_trial={kappa_trial_list}")
+                    log.info(f"          Switching to BisectionCVaRCC with bracket kappa_l={kappa_l}, kappa_u={kappa_u}.")
+                    log.info(f"          H_l={H_l}, H_u={H_u}.")
+                kappa_trial = 0.5 * (kappa_l + kappa_u)
+            else:
+                # First value that is inside the bracket
+                idx = inside.argmax()
+                slope = theta_arrays[idx]
+                kappa_trial = kappa_trial_list[idx]
+        else:
+            kappa_trial = 0.5 * (kappa_l + kappa_u)
+            slope = float('nan')  # Not used in this case
+
+        Omega_trial = Omega_l.union(Omega_u) if AS else Omega
+        x_kappa_trial, H_trial, obj_trial, Omega_trial, r_trial, g_trial, cvar_trial, nvars_trial, ncons_trial = ActiveSetCG(
+            problem = problem,
+            pf0 = pf0,
+            kappa = kappa_trial,
+            Omega = Omega_trial,
+            warm = x_kappa_c,
+            max_iter = 100,
+            log = log if logger else None,
+        )
+        
+        if logger:
+            log.info("-"*50)
+            log.info(f"Iter {n}: w_n: {kappa_u - kappa_l:.6f}, theta: {slope:.6f}")
+            log.info(f"         kappa_l={kappa_l:.7f}, H(kappa_l)={H_l:.7f}, cvar_l={cvar_l:.4f}")
+            log.info(f"         kappa_u={kappa_u:.7f}, H(kappa_u)={H_u:.7f}, cvar_u={cvar_u:.4f}")
+            log.info(f"         kappa_t={kappa_trial:.7f}, H(kappa_t)={H_trial:.7f}, cvar_t={cvar_trial:.4f}")
+
+
+        if H_trial <= 0:
+            kappa_l, H_l, Omega_l = kappa_trial, H_trial, Omega_trial
+            x_safe, kappa_safe, H_safe = x_kappa_trial, kappa_trial, H_trial
+            obj_safe = obj_trial
+            nvars_safe, ncons_safe = nvars_trial, ncons_trial
+            cvar_safe, g_safe = cvar_trial, g_trial
+
+            if abs(H_trial) <= eps_h:
+                cc_prob = np.mean(g_safe <= 0)
+                rep = problem.report(x_safe, H_safe, cvar_safe, obj_safe)
+                rep.update({
+                    "VaR": H_safe, "CVaR": cvar_safe, "slope": slope,
+                    "iters": n, "call_secant": False, "nvars": nvars_safe,
+                    "ncons": ncons_safe, "CC_prob": cc_prob, "H": H_safe,
+                    "kappa": kappa_safe
+                })
+                return rep
+        else:
+            kappa_u, H_u, Omega_u = kappa_trial, H_trial, Omega_trial
+
+        if kappa_u - kappa_l >= w_old:
+            if logger:
+                log.info(f"Iter {n}: No progress in bracket width. Apply bisection.")
+            kappa_trial = 0.5 * (kappa_l + kappa_u)
+            Omega_trial = Omega_l.union(Omega_u) if AS else Omega
+
+            # Solve Master
+            x_kappa_trial, H_trial, obj_trial, Omega_trial, r_trial, g_trial, cvar_trial, nvars_trial, ncons_trial = ActiveSetCG(
+                problem = problem,
+                pf0 = pf0,
+                kappa = kappa_trial,
+                Omega = Omega_trial,
+                warm = warm,
+                max_iter = 100,
+                log = log if logger else None,
+            )
+            if logger:
+                log.info(f"Iter {n}: w_n: {kappa_u - kappa_l:.6f}, w_old: {w_old:.6f}")
+                log.info(f"         kappa_l={kappa_l:.7f}, H(kappa_l)={H_l:.7f}, cvar_l={cvar_l:.4f}")
+                log.info(f"         kappa_u={kappa_u:.7f}, H(kappa_u)={H_u:.7f}, cvar_u={cvar_u:.4f}")
+                log.info(f"         kappa_t={kappa_trial:.7f}, H(kappa_t)={H_trial:.7f}, cvar_t={cvar_trial:.4f}")
+
+            if H_trial <= 0:
+                kappa_l, H_l, Omega_l = kappa_trial, H_trial, Omega_trial
+                x_safe, kappa_safe, H_safe = x_kappa_trial, kappa_trial, H_trial
+                obj_safe = obj_trial
+                nvars_safe, ncons_safe = nvars_trial, ncons_trial
+                cvar_safe, g_safe = cvar_trial, g_trial
+
+                if abs(H_trial) <= eps_h:
+                    cc_prob = np.mean(g_safe <= 0)
+                    rep = problem.report(x_safe, H_safe, cvar_safe, obj_safe)
+                    rep.update({
+                        "VaR": H_safe, "CVaR": cvar_safe, "slope": slope,
+                        "iters": n, "call_secant": False, "nvars": nvars_safe,
+                        "ncons": ncons_safe, "CC_prob": cc_prob, "H": H_safe,
+                        "kappa": kappa_safe
+                    })
+                    return rep
+            else:
+                kappa_u, H_u, Omega_u = kappa_trial, H_trial, Omega_trial
+        
+        x_kappa_c, kappa_c, H_C = x_kappa_trial, kappa_trial, H_trial
+    
+    cc_prob = np.mean(g_safe <= 0)
+    rep = problem.report(x_safe, H_safe, cvar_safe, obj_safe)
+    rep.update({
+        "VaR": H_safe, "CVaR": cvar_safe, "slope": slope,
+        "iters": n, "call_secant": False, "nvars": nvars_safe,
+        "ncons": ncons_safe, "CC_prob": cc_prob, "H": H_safe,
+        "kappa": kappa_safe
+    })
+    return rep
+
 
 # ==========================
 #   Algoritmos antiguos
