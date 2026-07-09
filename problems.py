@@ -179,12 +179,16 @@ class Problem1(BaseProblem):
         g_vals = lam1*x1_opt + (lam2+3.0)*x2_opt - 5.0
         z_vals = np.maximum(0.0, g_vals - eta_opt)
         cvar   = eta_opt + z_vals.mean()/(1-alpha)
+
+        cc_prob = sum(1 for j in range(S) if m.yi[j].value == 1) / S
+
         return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": eta_opt, "CVaR": cvar, 
                 # "memory": m,
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
                 "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
-                "CC_prob": np.mean(g_vals <= 0),
-                "H": np.quantile(g_vals, alpha, method="higher")}
+                # "CC_prob": np.mean(g_vals <= 0),
+                "CC_prob": cc_prob,
+                "H": np.quantile(g_vals, alpha, method="inverted_cdf")}
 
 
 # ==========================
@@ -270,12 +274,15 @@ class Problem2(BaseProblem):
         g_vals = x2_opt - lam1*(x1_opt**2) - lam2
         z_vals = np.maximum(0.0, g_vals - eta_opt)
         cvar   = eta_opt + z_vals.mean()/(1-alpha)
+        cc_prob = sum(1 for j in range(ne) if m.yi[j].value == 1) / ne
+
         return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": eta_opt, "CVaR": cvar, 
                 # "memory": m,
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
                 "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
-                "CC_prob": np.mean(g_vals <= 0), 
-                "H": np.quantile(g_vals, alpha, method="higher")}
+                # "CC_prob": np.mean(g_vals <= 0), 
+                "CC_prob": cc_prob, 
+                "H": np.quantile(g_vals, alpha, method="inverted_cdf")}
 
 
 # ==========================
@@ -366,12 +373,14 @@ class Problem3(BaseProblem):
         g_vals = np.maximum(7.0 - w1*x1_opt - x2_opt, 4.0 - w2*x1_opt - x2_opt)
         z_vals = np.maximum(g_vals - eta_opt, 0.0)
         cvar   = eta_opt + z_vals.mean()/(1-alpha)
+        cc_prob = sum(1 for j in range(S) if m.y[j].value == 1) / S
         return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": eta_opt, "CVaR": cvar, 
                 # "memory": m,
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
                 "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
-                "CC_prob": np.mean(g_vals <= 0), 
-                "H": np.quantile(g_vals, alpha, method="higher")}
+                # "CC_prob": np.mean(g_vals <= 0), 
+                "CC_prob": cc_prob, 
+                "H": np.quantile(g_vals, alpha, method="inverted_cdf")}
 
 
 # ==========================
@@ -554,13 +563,15 @@ class Problem4(BaseProblem):
 
         g_vals   = self.compute_scenario_violations(x1_sol, x2_sol, x3_sol)
         cvar_opt = eta_opt + np.mean(np.maximum(0.0, g_vals - eta_opt)) / (1.0 - alpha)
+        cc_prob = sum(1 for j in range(S) if m.y[j].value == 1) / S
 
         return {"fobj": fobj, "VaR": eta_opt, "CVaR": cvar_opt, 
                 # "memory": m,
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
                 "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
-                "CC_prob": np.mean(g_vals <= 0), 
-                "H": np.quantile(g_vals, alpha, method="higher")}
+                # "CC_prob": np.mean(g_vals <= 0), 
+                "CC_prob": cc_prob, 
+                "H": np.quantile(g_vals, alpha, method="inverted_cdf")}
 
 
 class Problem5(BaseProblem):

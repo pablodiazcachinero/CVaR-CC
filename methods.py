@@ -23,6 +23,254 @@ from logger import get_logger, format_dict_values
 # Methodology 1: Unit-Slope
 # ==========================
 
+
+def BisectionCVaRCC(
+    problem: BaseProblem,
+    pf0: float,
+    eps_h: float = 1e-6,
+    eps_k: float = 1e-6,
+    kappa_l: float = 0.0,
+    kappa_u: float = None,
+    max_iter: int = 50,
+    warm: Any = None,
+    logger: bool = True,
+) -> Dict[str, Any]:
+    if logger:
+        log = get_logger("BisectionCVaRCC", level="INFO")
+        log.info(f"Starting BisectionCVaRCC for problem {problem.name} with pf0={pf0}, eps_h={eps_h}, eps_k={eps_k}, max_iter={max_iter}")
+
+    # Fix scenarios used (ALL)
+    Omega_all = _all_indices(problem)
+    n_all = len(list(Omega_all))
+    varlp = VarCvarLPCache(n_all, pf0)
+
+    # Solve for lower bound
+    x_kappa_l, _, obj_l, g_l, nvars_l, ncons_l = problem.SolveMaster(Omega_all, kappa_l, pf0, warm=warm)
+    eta_l, cvar_l = varlp.solve(np.asarray(g_l))
+    H_l = np.quantile(g_l, pf0, method="inverted_cdf")
+    
+    # Solve for upper bound
+    x_kappa_u, _, obj_u, g_u, nvars_u, ncons_u = problem.SolveMaster(Omega_all, kappa_u, pf0, warm=x_kappa_l)
+    eta_u, cvar_u = varlp.solve(np.asarray(g_u))
+    H_u = np.quantile(g_u, pf0, method="inverted_cdf")
+
+    if logger:
+        log.info("Initial bracket:")
+        log.info(f"    kappa_l={kappa_l:.7f}, H(kappa_l)={H_l:.7f}, eta_l={eta_l:.4f}, cvar_l={cvar_l:.4f}")
+        log.info(f"    kappa_u={kappa_u:.7f}, H(kappa_u)={H_u:.7f}, eta_u={eta_u:.4f}, cvar_u={cvar_u:.4f}")
+
+    if H_l > 0 or H_u <= 0:
+        raise ValueError(f"Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u). H_l = {H_l}, H_u = {H_u}")
+    
+    # Update safe incumbent
+    x_safe, kappa_safe, H_safe = x_kappa_l, kappa_l, H_l
+    eta_safe, cvar_safe, g_safe = eta_l, cvar_l, g_l
+
+    if abs(H_l) <= eps_h:
+        cc_prob = np.mean(g_l <= 0)
+        rep = problem.report(x_kappa_l, eta_l, cvar_l, obj_l)
+        rep.update({
+            "VaR": eta_l, "CVaR": cvar_l, "slope": float('nan'),
+            "iters": 0, "call_secant": False, "nvars": nvars_l,
+            "ncons": ncons_l, "CC_prob": cc_prob, "H": H_l,
+            "kappa": kappa_l
+        })
+        return rep
+    
+    n = 0
+    # Use to warm-start
+    x_kappa_c = x_kappa_l
+    while kappa_u - kappa_l > eps_k and n < max_iter:
+        n += 1
+
+        kappa_c = 0.5 * (kappa_l + kappa_u)
+        x_kappa_c, _, obj_c, g_c, nvars_c, ncons_c = problem.SolveMaster(Omega_all, kappa_c, pf0, warm=x_kappa_c)
+        eta_c, cvar_c = varlp.solve(np.asarray(g_c))
+        H_c = np.quantile(g_c, pf0, method="inverted_cdf")
+
+        if logger:
+            log.info("-"*50)
+            log.info(f"Iter {n}: w_n: {kappa_u - kappa_l:.6f}")
+            log.info(f"    kappa_l={kappa_l:.7f}, H(kappa_l)={H_l:.7f}, eta_l={eta_l:.4f}, cvar_l={cvar_l:.4f}")
+            log.info(f"    kappa_u={kappa_u:.7f}, H(kappa_u)={H_u:.7f}, eta_u={eta_u:.4f}, cvar_u={cvar_u:.4f}")
+            log.info(f"    kappa_c={kappa_c:.7f}, H(kappa_c)={H_c:.7f}, eta_c={eta_c:.4f}, cvar_c={cvar_c:.4f}")
+    
+        if H_c <= 0:
+            kappa_l, H_l = kappa_c, H_c
+            x_safe, kappa_safe, H_safe = x_kappa_c, kappa_c, H_c
+            obj_safe = obj_c
+            nvars_safe, ncons_safe = nvars_c, ncons_c
+            eta_safe, cvar_safe, g_safe = eta_c, cvar_c, g_c
+            if abs(H_c) <= eps_h:
+                break
+
+        else:
+            kappa_u, H_u = kappa_c, H_c
+        
+    # Report solution
+    cc_prob = np.mean(g_safe <= 0)
+    rep = problem.report(x_safe, eta_safe, cvar_safe, obj_safe)
+    rep.update({
+        "VaR": eta_safe, "CVaR": cvar_safe, "slope": float('nan'),
+        "iters": n, "call_secant": False, "nvars": nvars_safe,
+        "ncons": ncons_safe, "CC_prob": cc_prob, "H": H_safe,
+        "kappa": kappa_safe
+    })
+    return rep
+
+def DampedUnitSlopeCVaRCC(
+    problem: BaseProblem,
+    pf0: float,
+    eps_h: float = 1e-6,
+    eps_k: float = 1e-6,
+    kappa_l: float = 0.0,
+    kappa_u: float = None,
+    theta_min: float = 1e-3,
+    max_iter: int = 50,
+    warm: Any = None,
+    logger: bool = True,
+) -> Dict[str, Any]:
+    if logger:
+        log = get_logger("DampedUnitSlopeCVaRCC", level="INFO")
+        log.info(f"Starting DampedUnitSlopeCVaRCC for problem {problem.name} with pf0={pf0}, eps_h={eps_h}, eps_k={eps_k}, max_iter={max_iter}")
+
+    # Fix scenarios used (ALL)
+    Omega_all = _all_indices(problem)
+    n_all = len(list(Omega_all))
+    varlp = VarCvarLPCache(n_all, pf0)
+
+    # Solve for lower bound
+    x_kappa_l, _, obj_l, g_l, nvars_l, ncons_l = problem.SolveMaster(Omega_all, kappa_l, pf0, warm=warm)
+    eta_l, cvar_l = varlp.solve(np.asarray(g_l))
+    H_l = np.quantile(g_l, pf0, method="inverted_cdf")
+    
+    # Solve for upper bound
+    x_kappa_u, _, obj_u, g_u, nvars_u, ncons_u = problem.SolveMaster(Omega_all, kappa_u, pf0, warm=x_kappa_l)
+    eta_u, cvar_u = varlp.solve(np.asarray(g_u))
+    H_u = np.quantile(g_u, pf0, method="inverted_cdf")
+
+    if logger:
+        log.info("Initial bracket:")
+        log.info(f"    kappa_l={kappa_l:.7f}, H(kappa_l)={H_l:.7f}, eta_l={eta_l:.4f}, cvar_l={cvar_l:.4f}")
+        log.info(f"    kappa_u={kappa_u:.7f}, H(kappa_u)={H_u:.7f}, eta_u={eta_u:.4f}, cvar_u={cvar_u:.4f}")
+
+    if H_l > 0 or H_u <= 0:
+        raise ValueError(f"Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u). H_l = {H_l}, H_u = {H_u}")
+    
+    # Update safe incumbent
+    x_safe, kappa_safe, H_safe = x_kappa_l, kappa_l, H_l
+    eta_safe, cvar_safe, g_safe = eta_l, cvar_l, g_l
+
+    if abs(H_l) <= eps_h:
+        cc_prob = np.mean(g_l <= 0)
+        rep = problem.report(x_kappa_l, eta_l, cvar_l, obj_l)
+        rep.update({
+            "VaR": eta_l, "CVaR": cvar_l, "slope": float('nan'),
+            "iters": 0, "call_secant": False, "nvars": nvars_l,
+            "ncons": ncons_l, "CC_prob": cc_prob, "H": H_l,
+            "kappa": kappa_l
+        })
+        return rep
+    
+    n = 0
+    # Use to warm-start
+    x_kappa_c, kappa_c, H_C = x_kappa_l, kappa_l, H_l
+    # Theta arrays [1, 1/2, 1/4, ..., theta_min]
+    theta_arrays = np.array([1.0 * (0.5 ** i) for i in range(int(np.floor(np.log2(1/theta_min))) + 1)])
+    while kappa_u - kappa_l > eps_k and n < max_iter:
+        n += 1
+
+        w_old = kappa_u - kappa_l
+
+        # Trial kappa inside bracket
+        kappa_trial_list = kappa_c - theta_arrays * H_C
+
+        # Boolean mask: values inside bracket
+        inside = (kappa_trial_list > kappa_l) & (kappa_trial_list < kappa_u)
+
+        # Check if at least one theta satisfies the condition
+        if not np.any(inside):
+            if logger:
+                log.info(f"Iter {n}: No kappa_trial satisfy the bracket condtion for any theta., kappa_trial={kappa_trial_list}")
+                log.info(f"          Switching to BisectionCVaRCC with bracket kappa_l={kappa_l}, kappa_u={kappa_u}.")
+                log.info(f"          H_l={H_l}, H_u={H_u}.")
+            return BisectionCVaRCC(
+                problem, pf0, eps_h, eps_k, kappa_l, kappa_u, max_iter - n, warm=x_safe, logger=logger
+            )
+        
+        # First value that is inside the bracket
+        idx = inside.argmax()
+        slope = theta_arrays[idx]
+        kappa_trial = kappa_trial_list[idx]  
+
+        x_kappa_trial, _, obj_trial, g_trial, nvars_trial, ncons_trial = problem.SolveMaster(Omega_all, kappa_trial, pf0, warm=x_kappa_c)
+        eta_trial, cvar_trial = varlp.solve(np.asarray(g_trial))
+        H_trial = np.quantile(g_trial, pf0, method="inverted_cdf")
+        
+        if logger:
+            log.info("-"*50)
+            log.info(f"Iter {n}: w_n: {kappa_u - kappa_l:.6f}, theta: {slope:.6f}")
+            log.info(f"         kappa_l={kappa_l:.7f}, H(kappa_l)={H_l:.7f}, eta_l={eta_l:.4f}, cvar_l={cvar_l:.4f}")
+            log.info(f"         kappa_u={kappa_u:.7f}, H(kappa_u)={H_u:.7f}, eta_u={eta_u:.4f}, cvar_u={cvar_u:.4f}")
+            log.info(f"         kappa_t={kappa_trial:.7f}, H(kappa_t)={H_trial:.7f}, eta_t={eta_trial:.4f}, cvar_t={cvar_trial:.4f}")
+
+
+        if H_trial <= 0:
+            kappa_l, H_l = kappa_trial, H_trial
+            x_safe, kappa_safe, H_safe = x_kappa_trial, kappa_trial, H_trial
+            obj_safe = obj_trial
+            nvars_safe, ncons_safe = nvars_trial, ncons_trial
+            eta_safe, cvar_safe, g_safe = eta_trial, cvar_trial, g_trial
+
+            if abs(H_trial) <= eps_h:
+                cc_prob = np.mean(g_safe <= 0)
+                rep = problem.report(x_safe, eta_safe, cvar_safe, obj_safe)
+                rep.update({
+                    "VaR": eta_safe, "CVaR": cvar_safe, "slope": slope,
+                    "iters": n, "call_secant": False, "nvars": nvars_safe,
+                    "ncons": ncons_safe, "CC_prob": cc_prob, "H": H_safe,
+                    "kappa": kappa_safe
+                })
+                return rep
+        else:
+            kappa_u, H_u = kappa_trial, H_trial
+
+        if kappa_u - kappa_l >= w_old:
+            if logger:
+                log.info(f"Iter {n}: No progress in bracket width. Switching to BisectionCVaRCC.")
+            return BisectionCVaRCC(
+                problem, pf0, eps_h, eps_k, kappa_l, kappa_u, max_iter - n, warm=x_safe, logger=logger
+            )
+        
+        kappa_c, H_C = kappa_trial, H_trial
+    
+    if kappa_u - kappa_l <= eps_k:
+        cc_prob = np.mean(g_safe <= 0)
+        rep = problem.report(x_safe, eta_safe, cvar_safe, obj_safe)
+        rep.update({
+            "VaR": eta_safe, "CVaR": cvar_safe, "slope": slope,
+            "iters": n, "call_secant": False, "nvars": nvars_safe,
+            "ncons": ncons_safe, "CC_prob": cc_prob, "H": H_safe,
+            "kappa": kappa_safe
+        })
+        return rep
+    else:
+        if logger:
+                log.info("Max Iter reached: No bracket condition satisfied. Switching to BisectionCVaRCC.")
+                log.info(f"     No bracket condition satisfied: kappa_u-kappa_l = {kappa_u - kappa_l}, eps_k = {eps_k}")
+                log.info("     Switching to BisectionCVaRCC")
+
+        return BisectionCVaRCC(
+                problem, pf0, eps_h, eps_k, kappa_l, kappa_u, max_iter - n, warm=x_safe, logger=logger
+            )
+
+
+
+# ==========================
+#   Algoritmos antiguos
+# ==========================
+
+
 def UnitSlopeCVaRCC(
         problem: BaseProblem,
         pf0: float,
@@ -116,9 +364,12 @@ def UnitSlopeCVaRCC(
         # Usefull for Regula-Falsi call
         if H_kappa_c > 0:
             kappa_u = kappa_c
+            H_kappa_u = H_kappa_c
         else:
             snap_l = snap_c
             kappa_l = kappa_c
+            H_kappa_l = H_kappa_c
+
 
         if logger:
             log.info(f"Iter {k}: kappa={kappa_c:.4f}, H(kappa_c)={H_kappa_c:.4f}, eta_c={eta_c:.4f}, cvar_c={cvar_c:.4f}, slope={slope:.4f}, theta={theta:.4f}")
@@ -134,7 +385,7 @@ def UnitSlopeCVaRCC(
             kappa_best, H_kappa_best = kappa_c, H_kappa_c
             w_best = w_n[-1]
         
-        if abs(H_kappa_c) <= eps:
+        if abs(H_kappa_c) <= eps and H_kappa_c <= 0:
             cc_prob = np.mean(g_c <= 0)
             rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
             rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False, "nvars": nvars, "ncons": ncons, "CC_prob": cc_prob, "H": H_kappa_c})
@@ -225,7 +476,7 @@ def RegulaFalsiCVaRCC(
 
     # Automatic selection of kappa_u if not provided
     if kappa_u is None:
-        kappa_u = - H_kappa_l
+        kappa_u = - 2*H_kappa_l
         snap_u, _, obj_u, g_u, _, _ = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
         eta_u, cvar_u = varlp.solve(np.asarray(g_u))
         H_kappa_u = np.quantile(g_u, pf0, method="higher")
@@ -270,10 +521,6 @@ def RegulaFalsiCVaRCC(
         H_kappa_c = np.quantile(g_c, pf0, method="higher")
         hist.append((kappa_c, H_kappa_c))
 
-        if logger:
-            log.info(f"Iter {k}: kappa={kappa_c:.3f}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}")
-            # log.info(f"         snap={format_dict_values(snap_c)}")
-
         if H_kappa_c > 0:
             kappa_u = kappa_c
             H_kappa_u = H_kappa_c
@@ -281,7 +528,13 @@ def RegulaFalsiCVaRCC(
             kappa_l = kappa_c
             H_kappa_l = H_kappa_c
 
-        if abs(H_kappa_c) <= eps:
+        if logger:
+            log.info(f"Iter {k}: kappa={kappa_c:.3f}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}")
+            log.info(f"Iter {k}: kappa_l={kappa_l}, H(kappa_l)={H_kappa_l}")
+            log.info(f"Iter {k}: kappa_u={kappa_u}, H(kappa_u)={H_kappa_u}")
+            # log.info(f"         snap={format_dict_values(snap_c)}")
+
+        if abs(H_kappa_c) <= eps and H_kappa_c <= 0:
             break
     
     cc_prob = np.mean(g_c <= 0)
@@ -438,7 +691,7 @@ def AS_UnitSlopeCVaRCC(
             kappa_best, H_kappa_best = kappa_c, H_kappa_c
             w_best = w_n[-1]
 
-        if abs(H_kappa_c) <= eps:
+        if abs(H_kappa_c) <= eps and H_kappa_c <= 0:
             cc_prob = np.mean(g_c <= 0)
             rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
             rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False, "nvars": nvars, "ncons": ncons, "CC_prob": cc_prob, "H": H_kappa_c})
@@ -523,7 +776,7 @@ def AS_RegulaFalsiCVaRCC(
     H_kappa_l = np.quantile(g_l, pf0, method="higher")
     # Automatic selection of kappa_u if not provided
     if kappa_u is None:
-        kappa_u = - eta_l
+        kappa_u = - 2*H_kappa_l
         snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u, _, _ = ActiveSetInnerLoop(
             problem, pf0, kappa_u, Omega, snap_l, max_inner
         )
@@ -572,10 +825,6 @@ def AS_RegulaFalsiCVaRCC(
         H_kappa_c = np.quantile(g_c, pf0, method="higher")
         hist.append((kappa_c, H_kappa_c))
 
-        if logger:
-            log.info(f"Iter {k}: kappa={kappa_c:.3f}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}")
-            # log.info(f"         snap={format_dict_values(snap_c)}")
-
         if H_kappa_c > 0:
             kappa_u = kappa_c
             H_kappa_u = H_kappa_c
@@ -583,7 +832,13 @@ def AS_RegulaFalsiCVaRCC(
             kappa_l = kappa_c
             H_kappa_l = H_kappa_c
         
-        if abs(H_kappa_c) <= eps:
+        if logger:
+            log.info(f"Iter {k}: kappa={kappa_c:.3f}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}")
+            log.info(f"Iter {k}: kappa_l={kappa_l}, H(kappa_l)={H_kappa_l}")
+            log.info(f"Iter {k}: kappa_u={kappa_u}, H(kappa_u)={H_kappa_u}")
+            # log.info(f"         snap={format_dict_values(snap_c)}")
+        
+        if abs(H_kappa_c) <= eps and H_kappa_c <= 0:
             break
     
     cc_prob = np.mean(g_c <= 0)
