@@ -7,8 +7,8 @@ import io
 from dataclasses import dataclass
 from typing import Dict, Any, List
 
-from problems import BaseProblem, Problem1, Problem2, Problem3, Problem4, Problem5
-from methods import UnitSlopeCVaRCC, RegulaFalsiCVaRCC, AS_UnitSlopeCVaRCC, AS_RegulaFalsiCVaRCC, methodology_5_saa
+from problems import BaseProblem, Problem1, Problem2, Problem3, Problem4
+from methods import CVaRCC, methodology_5_saa
 
 # ==========================
 # CSV HEADER
@@ -20,8 +20,8 @@ from methods import UnitSlopeCVaRCC, RegulaFalsiCVaRCC, AS_UnitSlopeCVaRCC, AS_R
 
 COMMON_HEADER = (
     "method","problem","seed","pf0","ne",
-    "fobj","x1","x2","VaR","CVaR","slope","iters","time_s",
-    "call_secant","nvars","ncons","CC_prob","H"
+    "fobj","x1","x2","H","CVaR","slope","iters","time_s",
+    "nvars","ncons","CC_prob","kappa","VaR"
 )
 
 @dataclass
@@ -31,6 +31,12 @@ class ExperimentConfig:
     ne_vals: List[int]
     csv_path: str = "RESULTS_ALLs.csv"
     logger: bool = False
+    # Tuning parameters for the CVaRCC method
+    kappa_l: float = 0.0
+    kappa_u: float = 1.0
+    eps_h: float = 1e-6
+    eps_k: float = 1e-6
+    theta_min: float = 1e-3
 
 
 
@@ -48,8 +54,6 @@ def make_problem(name: str) -> BaseProblem:
         return Problem3()
     if name in ("4", "prob4"):  
         return Problem4()
-    if name in ("5", "prob5"):  
-        return Problem5()
     raise ValueError(f"Unknown problem: {name}")
 
 # ===========================================================================================================
@@ -71,13 +75,59 @@ class ExperimentRunner:
         self.problem.sample_random(seed, ne)
 
         if   method == 1: 
-            out, self.hist_slope, self.hist = UnitSlopeCVaRCC(self.problem, pf0, logger=self.cfg.logger)
+            out = CVaRCC(
+                problem=self.problem,
+                pf0=pf0,
+                eps_h=self.cfg.eps_h,
+                eps_k=self.cfg.eps_k,
+                kappa_l=self.cfg.kappa_l,
+                kappa_u=self.cfg.kappa_u,
+                unit_slope=False,
+                AS=False,
+                max_iter=100,
+                logger=self.cfg.logger
+            )
         elif method == 2: 
-            out, self.hist_slope, self.hist = RegulaFalsiCVaRCC(self.problem, pf0, logger=self.cfg.logger)
+            out = CVaRCC(
+                problem=self.problem,
+                pf0=pf0,
+                eps_h=self.cfg.eps_h,
+                eps_k=self.cfg.eps_k,
+                kappa_l=self.cfg.kappa_l,
+                kappa_u=self.cfg.kappa_u,
+                unit_slope=True,
+                AS=False,
+                theta_min=self.cfg.theta_min,
+                max_iter=100,
+                logger=self.cfg.logger
+            )
         elif method == 3: 
-            out, self.hist_slope, self.hist = AS_UnitSlopeCVaRCC(self.problem, pf0, logger=self.cfg.logger)
+            out = CVaRCC(
+                problem=self.problem,
+                pf0=pf0,
+                eps_h=self.cfg.eps_h,
+                eps_k=self.cfg.eps_k,
+                kappa_l=self.cfg.kappa_l,
+                kappa_u=self.cfg.kappa_u,
+                unit_slope=False,
+                AS=True,
+                max_iter=100,
+                logger=self.cfg.logger
+            )
         elif method == 4: 
-            out, self.hist_slope, self.hist = AS_RegulaFalsiCVaRCC(self.problem, pf0, logger=self.cfg.logger)
+            out = CVaRCC(
+                problem=self.problem,
+                pf0=pf0,
+                eps_h=self.cfg.eps_h,
+                eps_k=self.cfg.eps_k,
+                kappa_l=self.cfg.kappa_l,
+                kappa_u=self.cfg.kappa_u,
+                unit_slope=True,
+                AS=True,
+                theta_min=self.cfg.theta_min,
+                max_iter=100,
+                logger=self.cfg.logger
+            )
         elif method == 5: 
             out = methodology_5_saa(self.problem, pf0)
         else:
@@ -103,16 +153,16 @@ class ExperimentRunner:
                         "fobj": rec.get("fobj",""),
                         "x1": rec.get("x1",""),
                         "x2": rec.get("x2",""),
-                        "VaR": rec.get("VaR",""),
+                        "H": rec.get("H",""),
                         "CVaR": rec.get("CVaR",""),
                         "slope": rec.get("slope",""),
                         "iters": rec.get("iters",""),
                         "time_s": rec.get("time_s",""),
-                        "call_secant": rec.get("call_secant",""),
                         "nvars": rec.get("nvars",""),
                         "ncons": rec.get("ncons",""),
                         "CC_prob": rec.get("CC_prob",""),
-                        "H": rec.get("H","")
+                        "kappa": rec.get("kappa",""),
+                        "VaR": rec.get("VaR",""),
                     }
 
                     with csv_path.open("a", newline="") as f:

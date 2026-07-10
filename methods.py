@@ -19,9 +19,9 @@ from logger import get_logger, format_dict_values
 #
 # =============================================================================
 
-# ==========================
-# Methodology 1: Unit-Slope
-# ==========================
+# ================================
+# Checks: BisectionCVaRCC
+# ================================
 
 
 def BisectionCVaRCC(
@@ -117,6 +117,10 @@ def BisectionCVaRCC(
         "kappa": kappa_safe
     })
     return rep
+
+# ======================================
+# Checks: DampedUnitSlopeCVaRCC
+# ======================================
 
 def DampedUnitSlopeCVaRCC(
     problem: BaseProblem,
@@ -264,38 +268,63 @@ def DampedUnitSlopeCVaRCC(
                 problem, pf0, eps_h, eps_k, kappa_l, kappa_u, max_iter - n, warm=x_safe, logger=logger
             )
 
+# ======================
+# Auxiliar: ActiveSetCG
+# ======================
+
 
 def ActiveSetCG(
     problem: BaseProblem,
     pf0: float,
     kappa: float,
-    Omega: Iterable[int],
+    Omega: set,
     warm: Any = None,
     max_iter: int = 100,
     log: Any = None,
 ) -> Tuple[Dict[str, Any], float, float, Iterable, int, np.ndarray, float, int, int]:
     """
+    Solve Master Problem using Active Set in case the set Omega is not the full set of scenarios. 
+    The method iteratively adds scenarios to the active set until the CVaR constraint is satisfied.
+
     Parameters
     ----------
     problem : BaseProblem
-        _description_
+        Problem to solve
     pf0 : float
-        _description_
+        Chance-constraint probability level, must be in (0,1) 
     kappa : float
-        _description_
+        Bound for CVaR-calibrated path
     Omega : Iterable[int]
-        _description_
+        Initial set of scenarios to consider
     warm : Any, optional
-        _description_, by default None
+        Warm-start, by default None
     max_iter : int, optional
-        _description_, by default 100
+        Maximum number of iterations, by default 100
     log : Any, optional
-        _description_, by default None
+        log, by default None
 
     Returns
     -------
     Tuple[Dict[str, Any], float, float, Iterable, int, np.ndarray, float, int, int]
         _description_
+    warm : Dict[str, Any]
+        Solution of the master problem
+    H : float
+        Value of the quantile at the solution for kappa
+    obj : float
+        Objective function value of Master Problem
+    Omega : Iterable
+        Final set of scenarios used in the solution
+    r : int
+        Number of iterations performed
+    g : np.ndarray
+        Losses at the solution for kappa
+    cvar : float
+        CVaR value at the solution for kappa
+    nvars : int
+        Number of variables in the Master Problem
+    ncons : int
+        Number of constraints in the Master Problem
     """
 
     if getattr(problem, "ne", None) is not None:
@@ -305,28 +334,62 @@ def ActiveSetCG(
     Omega = set(Omega)
     warm = dict(warm) if warm is not None else None
 
+    if log is not None:
+        log.info(f"Active set method: kappa = {kappa}, pf0 = {pf0}, max_iter = {max_iter}.")
+    
+    
+    cvar_tol = 1e-6
+
     # Apply active set method
     r = 0
     while r < max_iter:
         r += 1
         if log is not None: 
-            log.info(f"Active set method iter {r}: Active scen {len(list(Omega))} of {ne_problem} scenarios.")
+            log.info(f"AS-Iter {r}: Active scen {len(list(Omega))} of {ne_problem} scenarios.")
         # g_r is the losses over the full scenario set
         warm, _, obj_r, g_r, nvars_r, ncons_r = problem.SolveMaster(Omega, kappa, pf0, warm=warm)
-
+        g_r = np.asarray(g_r, dtype=float)
+        
         eta_r, cvar_r = VarCvarLPCache(ne_problem, pf0).solve(g_r)
         H_r = np.quantile(g_r, pf0, method="inverted_cdf")
 
+        if log is not None: 
+            log.info(f"AS-Iter {r}:  CVaR = {cvar_r}, kappa = {kappa}.")
         if cvar_r <= kappa:
+            if log is not None:
+                log.info("         full-CVaR optimality reached.")
             return warm, H_r, obj_r, Omega, r, g_r, cvar_r, nvars_r, ncons_r
+        
         else:
             # Sort losses in decreasing order
             sorted_scen = -np.sort(-g_r)
             # Argmax return the first index where True
             idx_m = np.argmax(np.cumsum(np.ones(ne_problem)) / ne_problem >= 1-pf0)
             tail_scen = set(np.where(g_r >= sorted_scen[idx_m])[0])
+            subset = tail_scen.issubset(Omega)
             Omega.update(tail_scen)
         
+        if subset:
+            if cvar_r <= kappa + cvar_tol:
+                if log is not None:
+                    log.info("         No new scenarios to add. Use all.")
+                    log.info("         CVaR optimality reached with tolerance 1e-6.")
+                    log.info(f"         Difference kappa-CVaR: {kappa-cvar_r}.")
+                return warm, H_r, obj_r, Omega, r, g_r, cvar_r, nvars_r, ncons_r
+            else:
+                break
+    
+    Omega = set(_all_indices(problem))
+    warm, _, obj_r, g_r, nvars_r, ncons_r = problem.SolveMaster(Omega, kappa, pf0, warm=warm)
+    eta_r, cvar_r = VarCvarLPCache(ne_problem, pf0).solve(g_r)
+    H_r = np.quantile(g_r, pf0, method="inverted_cdf")
+    return warm, H_r, obj_r, Omega, r, g_r, cvar_r, nvars_r, ncons_r
+
+
+# ======================
+# Main: CVaRCC
+# ======================
+
 
 def CVaRCC(
     problem: BaseProblem,
@@ -342,13 +405,59 @@ def CVaRCC(
     warm: Any = None,
     logger: bool = True,
 ) -> Dict[str, Any]:
+    """
+    Solves the Chance-Constratint Optimization problem based on the
+    CVaR-Calibrated path approach of *PAPER* developed by V. Collado, 
+    P. Díaz-Cachinero and R. Mínguez (2026).
+    
+
+    Parameters
+    ----------
+    problem : BaseProblem
+        Problem to solve, see problems.py for details.
+    pf0 : float
+        Chance-constraint probability level, must be in (0,1) 
+    eps_h : float, optional
+        Residual tolerance, by default 1e-6
+    eps_k : float, optional
+        Bracket tolerance, by default 1e-6
+    kappa_l : float, optional
+        Lower bound for CVaR-calibrated path, by default 0.0
+    kappa_u : float, optional
+        Upper bound for CVaR-calibrated path, by default None
+    unit_slope : bool, optional
+        Whether to apply Unit-Slope Acceleration, by default True
+    AS : bool, optional
+        Wheter to apply Active-Set, by default True
+    theta_min : float, optional
+        Minimum damping of Unit-Slope method, by default 1e-3
+    max_iter : int, optional
+        Maximum number of iterations, by default 50
+    warm : Any, optional
+        Warm-start solution, by default None
+    logger : bool, optional
+        Whether to log the solutions, by default True
+
+    Returns
+    -------
+    Dict[str, Any]
+        Dictionary with the solution information
+
+
+    Raises
+    ------
+    ValueError
+        If the initial bracket does not satisfy H(kappa_l) <= 0 < H(kappa_u)
+    """
     
     if logger:
         log = get_logger("CVaRCC", level="INFO")
-        log.info(f"Starting CVaRCC for problem {problem.name}")
         log.info("-"*50)
+        log.info(f"Starting CVaRCC for problem: {problem.name.upper()}")
         log.info(f"Config: Unit-Slope: {unit_slope}, Active-Set: {AS}")
         log.info(f"pf0={pf0}, eps_h={eps_h}, eps_k={eps_k}, max_iter={max_iter}")
+        log.info(f"Initial bracket: kappa_l={kappa_l}, kappa_u={kappa_u}")
+        log.info(f"theta_min={theta_min}, warm_start={'Yes' if warm is not None else 'No'}")
         log.info("-"*50)
 
     # Fix scenarios used (ALL)
@@ -357,7 +466,7 @@ def CVaRCC(
         g0 = problem.eval_g(warm)
         sorted_scen = -np.sort(-g0)
         idx_m = np.argmax(np.cumsum(np.ones_like(g0)) / len(g0) >= 1-pf0)
-        Omega = set(np.where(-g0 >= sorted_scen[idx_m])[0])
+        Omega = set(np.where(g0 >= sorted_scen[idx_m])[0])
     else:
         Omega = _all_indices(problem)
 
@@ -371,16 +480,42 @@ def CVaRCC(
         max_iter = 100,
         log = log if logger else None,
     )
+
     # Solve for upper bound
-    x_kappa_u, H_u, obj_u, Omega_u, r_u, g_u, cvar_u, nvars_u, ncons_u = ActiveSetCG(
-        problem = problem,
-        pf0 = pf0,
-        kappa = kappa_u,
-        Omega = Omega_l,
-        warm = warm,
-        max_iter = 100,
-        log = log if logger else None,
-    )
+    if kappa_u is None:
+        kappa_u = - H_l
+        x_kappa_u, H_u, obj_u, Omega_u, r_u, g_u, cvar_u, nvars_u, ncons_u = ActiveSetCG(
+            problem = problem,
+            pf0 = pf0,
+            kappa = kappa_u,
+            Omega = Omega_l,
+            warm = warm,
+            max_iter = 100,
+            log = log if logger else None,
+        )
+        while H_u <= 1e-6:
+            if logger:
+                log.info("")
+            kappa_u = 2 * kappa_u 
+            x_kappa_u, H_u, obj_u, Omega_u, r_u, g_u, cvar_u, nvars_u, ncons_u = ActiveSetCG(
+                problem = problem,
+                pf0 = pf0,
+                kappa = kappa_u,
+                Omega = Omega_l,
+                warm = warm,
+                max_iter = 100,
+                log = log if logger else None,
+            )
+    else:
+        x_kappa_u, H_u, obj_u, Omega_u, r_u, g_u, cvar_u, nvars_u, ncons_u = ActiveSetCG(
+            problem = problem,
+            pf0 = pf0,
+            kappa = kappa_u,
+            Omega = Omega_l,
+            warm = warm,
+            max_iter = 100,
+            log = log if logger else None,
+        )
 
     Omega = Omega_u
 
@@ -400,10 +535,9 @@ def CVaRCC(
         cc_prob = np.mean(g_l <= 0)
         rep = problem.report(x_kappa_l, H_l, cvar_l, obj_l)
         rep.update({
-            "VaR": H_l, "CVaR": cvar_l, "slope": float('nan'),
-            "iters": 0, "call_secant": False, "nvars": nvars_l,
-            "ncons": ncons_l, "CC_prob": cc_prob, "H": H_l,
-            "kappa": kappa_l
+            "CVaR": cvar_l, "slope": float('nan'),
+            "iters": 0, "nvars": nvars_l, "ncons": ncons_l, 
+            "CC_prob": cc_prob, "H": H_l, "kappa": kappa_l
         })
         return rep
     
@@ -472,10 +606,9 @@ def CVaRCC(
                 cc_prob = np.mean(g_safe <= 0)
                 rep = problem.report(x_safe, H_safe, cvar_safe, obj_safe)
                 rep.update({
-                    "VaR": H_safe, "CVaR": cvar_safe, "slope": slope,
-                    "iters": n, "call_secant": False, "nvars": nvars_safe,
-                    "ncons": ncons_safe, "CC_prob": cc_prob, "H": H_safe,
-                    "kappa": kappa_safe
+                    "CVaR": cvar_safe, "slope": slope,
+                    "iters": n, "nvars": nvars_safe, "ncons": ncons_safe,
+                    "CC_prob": cc_prob, "H": H_safe, "kappa": kappa_safe
                 })
                 return rep
         else:
@@ -514,10 +647,9 @@ def CVaRCC(
                     cc_prob = np.mean(g_safe <= 0)
                     rep = problem.report(x_safe, H_safe, cvar_safe, obj_safe)
                     rep.update({
-                        "VaR": H_safe, "CVaR": cvar_safe, "slope": slope,
-                        "iters": n, "call_secant": False, "nvars": nvars_safe,
-                        "ncons": ncons_safe, "CC_prob": cc_prob, "H": H_safe,
-                        "kappa": kappa_safe
+                        "CVaR": cvar_safe, "slope": slope,
+                        "iters": n, "nvars": nvars_safe, "ncons": ncons_safe, 
+                        "CC_prob": cc_prob, "H": H_safe, "kappa": kappa_safe
                     })
                     return rep
             else:
@@ -528,593 +660,14 @@ def CVaRCC(
     cc_prob = np.mean(g_safe <= 0)
     rep = problem.report(x_safe, H_safe, cvar_safe, obj_safe)
     rep.update({
-        "VaR": H_safe, "CVaR": cvar_safe, "slope": slope,
-        "iters": n, "call_secant": False, "nvars": nvars_safe,
-        "ncons": ncons_safe, "CC_prob": cc_prob, "H": H_safe,
-        "kappa": kappa_safe
+        "CVaR": cvar_safe, "slope": slope,
+        "iters": n, "nvars": nvars_safe, "ncons": ncons_safe,
+        "CC_prob": cc_prob, "H": H_safe, "kappa": kappa_safe
     })
     return rep
 
 
-# ==========================
-#   Algoritmos antiguos
-# ==========================
 
-
-def UnitSlopeCVaRCC(
-        problem: BaseProblem,
-        pf0: float,
-        eps: float = 1e-6,
-        kappa_c: float = 0.0,
-        kappa_u: float = None,
-        tau: float = 0.1,
-        theta_0: float = 1.0,
-        theta_min: float = 1e-7,
-        max_iter: int = 100,
-        warm: Any = None,
-        logger: bool = True
-    ) -> Dict[str, Any]:
-    """
-    Solve the CVaR-CC problem using the damped unit-slope acceleration
-
-    Parameters
-    ----------
-    problem : BaseProblem
-        Problem instance to solve.
-    pf0 : float
-        CVaR confidence level (e.g., 0.95).
-    eps : float, optional
-        Error tolerance, by default 1e-6
-    kappa_l : float, optional
-        Current lower bound for kappa., by default 1e-2
-    kappa_u : float, optional
-        Current upper bound for kappa., by default 1e2
-    tau : float, optional
-        Damping factor for secant updates, by default 0.1.
-    theta_0 : float, optional
-        Initial damping, by default 1.0
-    theta_min : float, optional
-        Minimum damping, by default 1e-4
-    max_iter : int, optional
-        Maximum number of iterations for the unit-slope method, by default 100.
-
-    Returns
-    -------
-    rep : Dict[str, Any]
-        Report dictionary containing solution information, including 
-        OptimalSol, ObjVal, VaR, CVaR, and iteration count.
-
-    Raises
-    ------
-    ValueError
-        If the initial bounds kappa_l and kappa_u do not satisfy the conditions 
-        H(kappa_l) > 0 and H(kappa_u) <= 0.
-    ValueError
-        If damped factor is not in the range (0, 0.5).
-    """
-    if logger:
-        log = get_logger("UnitSlopeCVaRCC", level="INFO")
-        log.info(f"Starting UnitSlope for problem {problem.name} with pf0={pf0}, eps={eps}, theta_min={theta_min}, max_iter={max_iter}")
-
-    Omega_all = _all_indices(problem)
-    n_all = len(list(Omega_all))
-    varlp = VarCvarLPCache(n_all, pf0)
-
-    # Incumbent solution initialization
-    snap_c, _, obj_c, g_c, nvars, ncons = problem.SolveMaster(Omega_all, kappa_c, pf0, warm)
-    eta_c, cvar_c = varlp.solve(np.asarray(g_c))
-    H_kappa_c = np.quantile(g_c, pf0, method="higher")
-
-    slope = float('nan')
-
-    # hist: List[float] = [(kappa_l, kappa_u)]
-    hist_slope: List[float] = []
-    theta = theta_0
-    kappa_best, H_kappa_best = kappa_c, H_kappa_c
-    kappas = [kappa_best]
-    hist = []
-    w_best = np.inf
-    w_n: list[float] = [w_best]
-
-    for k in range(1, max_iter+1):
-        hist.append((kappa_best, H_kappa_best))
-
-        if theta < theta_min:
-            break
-
-        kappa_c = kappa_best - theta * H_kappa_best
-        kappas.append(kappa_c)
-
-        snap_c, _, obj_c, g_c, nvars, ncons = problem.SolveMaster(Omega_all, kappa_c, pf0, snap_c)
-        eta_c, cvar_c = varlp.solve(np.asarray(g_c))
-        H_kappa_c = np.quantile(g_c, pf0, method="higher")
-        slope = theta
-        hist_slope.append(slope)
-
-        # Usefull for Regula-Falsi call
-        if H_kappa_c > 0:
-            kappa_u = kappa_c
-            H_kappa_u = H_kappa_c
-        else:
-            snap_l = snap_c
-            kappa_l = kappa_c
-            H_kappa_l = H_kappa_c
-
-
-        if logger:
-            log.info(f"Iter {k}: kappa={kappa_c:.4f}, H(kappa_c)={H_kappa_c:.4f}, eta_c={eta_c:.4f}, cvar_c={cvar_c:.4f}, slope={slope:.4f}, theta={theta:.4f}")
-            log.info(f"         snap={format_dict_values(snap_c)}")
-        
-        w_n.append(abs(kappas[-1] - kappa_best))
-        # If we do not improve the solution, reduce damping factor
-        if w_best <= w_n[-1]:
-        # if abs(H_kappa_best) < abs(H_kappa_c):
-            theta = 0.5 * theta
-        # If we improve the sol, update the best kappa and best error
-        else:
-            kappa_best, H_kappa_best = kappa_c, H_kappa_c
-            w_best = w_n[-1]
-        
-        if abs(H_kappa_c) <= eps and H_kappa_c <= 0:
-            cc_prob = np.mean(g_c <= 0)
-            rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
-            rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False, "nvars": nvars, "ncons": ncons, "CC_prob": cc_prob, "H": H_kappa_c})
-            return rep, hist_slope, hist
-
-    # REGULA FALSI
-    if logger:
-        log.info(f"Completed {k} of {max_iter} iters. Min damping reached: {theta < theta_min}. Switching to Regula-Falsi.")
-    rep, hist_slope, hist = RegulaFalsiCVaRCC(problem, pf0, eps, kappa_l, kappa_u, tau=tau, max_iter=max_iter, warm=snap_l)
-    k2 = rep.get("iters", 0)
-    rep.update({"iters": (k, k2)})
-    return rep, hist_slope, hist
-
-# ==========================
-# Methodology 2: Secant
-# ==========================
-
-
-def RegulaFalsiCVaRCC(
-        problem: BaseProblem,
-        pf0: float,   
-        eps: float = 1e-6,
-        kappa_l: float = 0.0,
-        kappa_u: float = None,
-        H_kappa_l: float = None,
-        H_kappa_u: float = None,
-        tau: float = 0.1,
-        max_iter: int = 100,
-        warm: Any = None,
-        eta_l: float = None,
-        cvar_l: float = None,
-        obj_l: float = None,
-        logger: bool = True
-    ) -> Dict[str, Any]:
-    """
-    Safeguard secant CVaR-CC method (Algorithm 1 in the paper). 
-
-    Parameters
-    ----------
-    problem : BaseProblem
-        Problem instance to solve.
-    pf0 : float
-        CVaR confidence level (e.g., 0.95).
-    eps : float, optional
-        Tolerance for convergence, by default 1e-6.
-    kappa_l : float, optional
-        Initial lower bound for kappa, by default -1e5.
-    kappa_u : float, optional
-        Initial upper bound for kappa, by default 1e5.
-    tau : float, optional
-        Damping factor for secant updates, by default 0.1.
-    max_iter : int, optional
-        Maximum number of iterations, by default 100.
-
-    Returns
-    -------
-    rep : Dict[str, Any]
-        Report dictionary containing solution information, including 
-        OptimalSol, ObjVal, VaR, CVaR, and iteration count.
-
-    Raises
-    ------
-    ValueError
-        If the initial bounds kappa_l and kappa_u do not satisfy the conditions 
-        H(kappa_l) > 0 and H(kappa_u) <= 0.
-    ValueError
-        If damped factor is not in the range (0, 0.5).
-    """
-    if logger:
-        log = get_logger("RegulaFalsiCVaRCC", level="INFO")
-        log.info(f"Starting RegulaFalsi for problem {problem.name} with pf0={pf0}, eps={eps}, tau={tau}, max_iter={max_iter}")
-
-    if not (0.0 < tau < 0.5):
-        raise ValueError("tau must satisfy 0 < tau < 0.5.")
-    
-    # warm = None 
-    Omega_all = _all_indices(problem)
-    n_all = len(list(Omega_all))
-    varlp = VarCvarLPCache(n_all, pf0)
-
-    if warm is not None:
-        snap_l = warm
-
-    if H_kappa_l is None:
-        snap_l, _, obj_l, g_l, nvars, ncons = problem.SolveMaster(Omega_all, kappa_l, pf0, warm)
-        eta_l, cvar_l = varlp.solve(np.asarray(g_l))
-        H_kappa_l = np.quantile(g_l, pf0, method="higher")
-
-    # Automatic selection of kappa_u if not provided
-    if kappa_u is None:
-        kappa_u = - 2*H_kappa_l
-        snap_u, _, obj_u, g_u, _, _ = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
-        eta_u, cvar_u = varlp.solve(np.asarray(g_u))
-        H_kappa_u = np.quantile(g_u, pf0, method="higher")
-        while H_kappa_u <= 1e-6:
-            kappa_u = kappa_u * 2
-            snap_u, _, obj_u, g_u, _, _ = problem.SolveMaster(Omega_all, kappa_u, pf0, snap_u)
-            eta_u, cvar_u = varlp.solve(np.asarray(g_u))
-            H_kappa_u = np.quantile(g_u, pf0, method="higher")
-    else:
-        if H_kappa_u is None:
-            snap_u, _, obj_u, g_u, _, _ = problem.SolveMaster(Omega_all, kappa_u, pf0, warm)
-            eta_u, cvar_u = varlp.solve(np.asarray(g_u))
-            H_kappa_u = np.quantile(g_u, pf0, method="higher")
-
-    if H_kappa_l > 0 or H_kappa_u <= 0:
-        raise ValueError("Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u).")
-    
-    slope = float('nan')
-    hist_slope: List[float] = []
-    hist = [(kappa_l, H_kappa_l)]
-
-    H_kappa_c = H_kappa_l
-    eta_c, cvar_c = eta_l, cvar_l
-    snap_c, obj_c = snap_l, obj_l
-
-    for k in range(1, max_iter+1):
-        denom = kappa_u - kappa_l
-
-        slope = (H_kappa_u - H_kappa_l) / denom if abs(denom) > 1e-12 else float('nan')
-        hist_slope.append(slope)
-
-        kappa_c = kappa_u - H_kappa_u / slope if abs(slope) > 1e-12 else 0.5 * (kappa_l + kappa_u)
-
-        if (
-            kappa_c < kappa_l + tau * denom or
-            kappa_c > kappa_u - tau * denom
-        ):
-            kappa_c = 0.5 * (kappa_l + kappa_u)
-
-        snap_c, _, obj_c, g_c, nvars, ncons = problem.SolveMaster(Omega_all, kappa_c, pf0, snap_l)
-        eta_c, cvar_c = varlp.solve(np.asarray(g_c))
-        H_kappa_c = np.quantile(g_c, pf0, method="higher")
-        hist.append((kappa_c, H_kappa_c))
-
-        if H_kappa_c > 0:
-            kappa_u = kappa_c
-            H_kappa_u = H_kappa_c
-        else:
-            kappa_l = kappa_c
-            H_kappa_l = H_kappa_c
-
-        if logger:
-            log.info(f"Iter {k}: kappa={kappa_c:.3f}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}")
-            log.info(f"Iter {k}: kappa_l={kappa_l}, H(kappa_l)={H_kappa_l}")
-            log.info(f"Iter {k}: kappa_u={kappa_u}, H(kappa_u)={H_kappa_u}")
-            # log.info(f"         snap={format_dict_values(snap_c)}")
-
-        if abs(H_kappa_c) <= eps and H_kappa_c <= 0:
-            break
-    
-    cc_prob = np.mean(g_c <= 0)
-    rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
-    rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": True, "nvars": nvars, "ncons": ncons, "CC_prob": cc_prob, "H": H_kappa_c})
-    return rep, hist_slope, hist
-
-# ========================================================
-# ActiveSetInnerLoop: Active-Set Inner Loop for Fixed 𝜅
-# ========================================================
-
-def ActiveSetInnerLoop(
-        problem: BaseProblem, 
-        alpha: float, 
-        kappa: float,
-        Omega_init: Iterable[int], 
-        warm_init: Dict[str, Any],
-        max_inner: int,
-        delta: float = 1e-6,
-    ) -> Tuple[Dict[str, Any], float, float, set, int, np.ndarray, float]:
-    
-    Omega = set(Omega_init)
-    warm  = dict(warm_init)
-    it = 0
-    while True:
-        it += 1
-        snapshot, eta_k, obj_k, gvals, nvars, ncons = problem.SolveMaster(Omega, kappa, alpha, warm)
-        eta_check, cvar_check = VarCvarLPCache(len(gvals), alpha).solve(gvals)
-        H_check = np.quantile(gvals, alpha, method="higher")
-        new_idx = set(np.where(gvals >= H_check - delta)[0])
-        prev_len = len(Omega)
-        Omega.update(new_idx)
-        warm = snapshot
-        # TODO: Choose one of the following stopping criteria:
-        if len(Omega) == prev_len or it >= max_inner:
-        # if (cvar_check <= kappa and len(Omega) == prev_len) or it >= max_inner:
-        # if cvar_check <= kappa or len(Omega) == prev_len or it >= max_inner:
-        # if cvar_check <= kappa or it >= max_inner:
-            return snapshot, eta_check, obj_k, Omega, it, gvals, cvar_check, nvars, ncons
-        
-
-# ==============================
-# Methodology 3: Unit-Slope-AS
-# ==============================
-
-def AS_UnitSlopeCVaRCC(
-        problem: BaseProblem,
-        pf0: float,
-        eps: float = 1e-6,
-        kappa_c: float = 0.0,
-        kappa_u: float = None,
-        tau: float = 0.1,
-        theta_0: float = 1.0,
-        theta_min: float = 1e-7,
-        max_iter: int = 100,
-        logger: bool = True,
-    ) -> Dict[str, Any]:
-    """
-    Solve the CVaR-CC problem using damped unit-slope acceleration with active-set
-
-    Parameters
-    ----------
-    problem : BaseProblem
-        Problem instance to solve.
-    pf0 : float
-        CVaR confidence level (e.g., 0.95).
-    eps : float, optional
-        Error tolerance, by default 1e-6
-    kappa_l : float, optional
-        Current lower bound for kappa., by default 1e-2
-    kappa_u : float, optional
-        Current upper bound for kappa., by default 1e2
-    tau : float, optional
-        Damping factor for secant updates, by default 0.1.
-    theta_0 : float, optional
-        Initial damping, by default 1.0
-    theta_min : float, optional
-        Minimum damping, by default 1e-4
-
-    Returns
-    -------
-    rep : Dict[str, Any]
-        Report dictionary containing solution information, including 
-        OptimalSol, ObjVal, VaR, CVaR, and iteration count.
-
-    Raises
-    ------
-    ValueError
-        If the initial bounds kappa_l and kappa_u do not satisfy the conditions 
-        H(kappa_l) > 0 and H(kappa_u) <= 0.
-    ValueError
-        If damped factor is not in the range (0, 0.5).
-    """
-    if logger:
-        log = get_logger("AS_UnitSlopeCVaRCC", level="INFO")
-        log.info(f"Start AS UnitSlope for problem {problem.name} with pf0={pf0}, eps={eps}, theta_min={theta_min}, max_iter={max_iter}")
-
-    max_inner = 50
-
-    warm = problem.deterministic_avg()
-    g0 = problem.eval_g(warm)
-    eta0, _ = VarCvarLPCache(len(g0), pf0).solve(g0)
-    Omega = set(np.where(g0 >= eta0 - eps)[0])
-    
-    # Evaluate lower bound
-    snap_c, eta_c, obj_c, Omega, _, g_c, cvar_c, nvars, ncons = ActiveSetInnerLoop(
-        problem, pf0, kappa_c, Omega, warm, max_inner
-    )
-    H_kappa_c = np.quantile(g_c, pf0, method="higher")
-
-    slope = float("nan")
-
-    hist_slope: List[float] = []
-    theta = theta_0
-    kappa_best, H_kappa_best = kappa_c, H_kappa_c
-    kappas = [kappa_best]
-    hist = []
-    w_best = np.inf
-    w_n: list[float] = [w_best]
-    
-    for k in range(1, max_iter + 1):
-        hist.append((kappa_best, H_kappa_best))
-
-        if theta < theta_min:
-            break
-    
-        kappa_c = kappa_best - theta * H_kappa_best
-        kappas.append(kappa_c)
-        
-        snap_c, eta_c, obj_c, Omega, _, g_c, cvar_c, nvars, ncons = ActiveSetInnerLoop(
-            problem, pf0, kappa_c, Omega, snap_c, max_inner
-        )
-        H_kappa_c = np.quantile(g_c, pf0, method="higher")
-        slope = theta
-        hist_slope.append(slope)
-
-        # Useful in case we call Regula-Falsi
-        if H_kappa_c > 0:
-            kappa_u = kappa_c
-
-        else:
-            kappa_l = kappa_c
-
-        if logger:
-            log.info(f"Iter {k}: kappa={kappa_c:.3f}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}, theta={theta:.3f}")
-            # log.info(f"         snap={format_dict_values(snap_c)}")
-
-        w_n.append(abs(kappas[-1] - kappa_best))
-        # If we do not improve the solution, reduce damping factor
-        if w_best <= w_n[-1]:
-            theta = 0.5 * theta
-        # If we improve the sol, update the best kappa and best error
-        else:
-            kappa_best, H_kappa_best = kappa_c, H_kappa_c
-            w_best = w_n[-1]
-
-        if abs(H_kappa_c) <= eps and H_kappa_c <= 0:
-            cc_prob = np.mean(g_c <= 0)
-            rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
-            rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": False, "nvars": nvars, "ncons": ncons, "CC_prob": cc_prob, "H": H_kappa_c})
-            return rep, hist_slope, hist
-    
-    if logger:
-        log.info(f"Completed {k} of {max_iter} iters. Min damping reached: {theta < theta_min}. Switching to Regula-Falsi.")
-    rep, hist_slope, hist = AS_RegulaFalsiCVaRCC(problem, pf0, eps, kappa_l, kappa_u, tau, max_iter=max_iter, warm=snap_c)
-    k2 = rep.get("iters", 0)
-    rep.update({"iters": (k, k2)})
-    return rep, hist_slope, hist
-
-
-# ==============================
-# Methodology 4: Secant-AS
-# ==============================
-
-def AS_RegulaFalsiCVaRCC(
-        problem: BaseProblem, 
-        pf0: float,
-        eps: float = 1e-6,
-        kappa_l: float = 0.0,
-        kappa_u: float = None,
-        tau: float = 0.1,
-        max_iter: int = 100,
-        warm: Any = None,
-        logger: bool = True
-    ) -> Dict[str, Any]:
-    """
-    Safeguard secant CVaR-CC method using active set. 
-
-    Parameters
-    ----------
-    problem : BaseProblem
-        Problem instance to solve.
-    pf0 : float
-        CVaR confidence level (e.g., 0.95).
-    eps : float, optional
-        Tolerance for convergence, by default 1e-6.
-    kappa_l : float, optional
-        Initial lower bound for kappa, by default -1e5.
-    kappa_u : float, optional
-        Initial upper bound for kappa, by default 1e5.
-    tau : float, optional
-        Damping factor for secant updates, by default 0.1.
-
-    Returns
-    -------
-    rep : Dict[str, Any]
-        Report dictionary containing solution information, including 
-        OptimalSol, ObjVal, VaR, CVaR, and iteration count.
-
-    Raises
-    ------
-    ValueError
-        If the initial bounds kappa_l and kappa_u do not satisfy the conditions 
-        H(kappa_l) > 0 and H(kappa_u) <= 0.
-    ValueError
-        If damped factor is not in the range (0, 0.5).
-    """
-    if logger:
-        log = get_logger("AS_RegulaFalsiCVaRCC", level="INFO")
-        log.info(f"Start AS RegulaFalsi for problem {problem.name} with pf0={pf0}, eps={eps}, tau={tau}, max_iter={max_iter}")
-
-    if not (0.0 < tau < 0.5):
-        raise ValueError("tau must satisfy 0 < tau < 0.5.")
-    
-    max_inner = 50
-    eps_div = 1e-12
-
-    if warm is None:
-        warm = problem.deterministic_avg()
-    g0 = problem.eval_g(warm)
-    eta0, _ = VarCvarLPCache(len(g0), pf0).solve(g0)
-    Omega = set(np.where(g0 >= eta0 - eps)[0])
-
-
-    # Evaluate lower bound
-    snap_l, eta_l, obj_l, Omega, _, g_l, cvar_l, nvars, ncons = ActiveSetInnerLoop(
-        problem, pf0, kappa_l, Omega, warm, max_inner
-    )
-    H_kappa_l = np.quantile(g_l, pf0, method="higher")
-    # Automatic selection of kappa_u if not provided
-    if kappa_u is None:
-        kappa_u = - 2*H_kappa_l
-        snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u, _, _ = ActiveSetInnerLoop(
-            problem, pf0, kappa_u, Omega, snap_l, max_inner
-        )
-        H_kappa_u = np.quantile(g_u, pf0, method="higher")
-        while H_kappa_u <= 1e-6:
-            kappa_u = kappa_u * 2
-            snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u, _, _ = ActiveSetInnerLoop(
-                problem, pf0, kappa_u, Omega, snap_l, max_inner
-            )
-            H_kappa_u = np.quantile(g_u, pf0, method="higher")
-    else:
-        snap_u, eta_u, obj_u, Omega, _, g_u, cvar_u, _, _ = ActiveSetInnerLoop(
-            problem, pf0, kappa_u, Omega, snap_l, max_inner
-        )
-        H_kappa_u = np.quantile(g_u, pf0, method="higher")
-
-    if H_kappa_l > 0 or H_kappa_u <= 0:
-        raise ValueError("Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u).")
-    
-    slope = float("nan")
-
-    hist_slope: List[float] = []
-    hist = [(kappa_l, H_kappa_l)]
-
-    H_kappa_c = H_kappa_l
-    eta_c, cvar_c = eta_l, cvar_l
-    snap_c, obj_c = snap_l, obj_l
-
-    for k in range(1, max_iter+1):
-        denom = kappa_u - kappa_l
-
-        slope = (H_kappa_u - H_kappa_l) / denom if abs(denom) > eps_div else float("nan")
-        hist_slope.append(slope)
-
-        kappa_c = kappa_u - H_kappa_u / slope if abs(slope) > 1e-12 else 0.5 * (kappa_l + kappa_u)
-
-        if (
-            kappa_c < kappa_l + tau * denom or
-            kappa_c > kappa_u - tau * denom
-        ):
-            kappa_c = 0.5 * (kappa_l + kappa_u)
-
-        snap_c, eta_c, obj_c, Omega, _, g_c, cvar_c, nvars, ncons = ActiveSetInnerLoop(
-            problem, pf0, kappa_c, Omega, warm, max_inner
-        )
-        H_kappa_c = np.quantile(g_c, pf0, method="higher")
-        hist.append((kappa_c, H_kappa_c))
-
-        if H_kappa_c > 0:
-            kappa_u = kappa_c
-            H_kappa_u = H_kappa_c
-        else:
-            kappa_l = kappa_c
-            H_kappa_l = H_kappa_c
-        
-        if logger:
-            log.info(f"Iter {k}: kappa={kappa_c:.3f}, H(kappa_c)={H_kappa_c:.3f}, eta_c={eta_c:.3f}, cvar_c={cvar_c:.3f}, slope={slope:.3f}")
-            log.info(f"Iter {k}: kappa_l={kappa_l}, H(kappa_l)={H_kappa_l}")
-            log.info(f"Iter {k}: kappa_u={kappa_u}, H(kappa_u)={H_kappa_u}")
-            # log.info(f"         snap={format_dict_values(snap_c)}")
-        
-        if abs(H_kappa_c) <= eps and H_kappa_c <= 0:
-            break
-    
-    cc_prob = np.mean(g_c <= 0)
-    rep = problem.report(snap_c, eta_c, cvar_c, obj_c)
-    rep.update({"VaR": eta_c, "CVaR": cvar_c, "slope": slope, "iters": k, "call_secant": True,"nvars": nvars, "ncons": ncons, "CC_prob": cc_prob, "H": H_kappa_c})
-    return rep, hist_slope, hist
 
 
 # =============================================
@@ -1143,15 +696,15 @@ def methodology_5_saa(problem: BaseProblem, pf0: float) -> Dict[str, Any]:
         "fobj": res.get("fobj",""),
         "x1":   res.get("x1",""),
         "x2":   res.get("x2",""),
-        "VaR":  res.get("VaR",""),
+        "H": res.get("H", ""),
         "CVaR": res.get("CVaR",""),
         "slope": float('nan'),
         "iters": 1,
-        "call_secant": False,
         "nvars": res.get("nvars", ""),
         "ncons": res.get("ncons", ""),
         "CC_prob": res.get("CC_prob", ""),
-        "H": res.get("H", "")
+        "kappa": res.get("kappa", ""),
+        "VaR":  res.get("VaR",""),
     }
     return out
 
