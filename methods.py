@@ -8,14 +8,12 @@ from solvers import VarCvarLPCache
 from logger import get_logger, format_dict_values
 
 # =============================================================================
-# This part implements the five solution methodologies used in the paper
+# This part implements the methodology used in the paper where all methods
+# are included in the same function CVaRCC.
 #
 # Methodology:
-# 1. UnitSlopeCVaRCC        -> Methodology 1: Damped Unit-Slope
-# 2. RegulaFalsiCVaRCC      -> Methodology 2: Safeguard Regula Falsi 
-# 3. AS_UnitSlopeCVaRCC     -> Methodology 3: Unit-Slope-AS
-# 4. AS_RegulaFalsiCVaRCC   -> Methodology 4: Regula Falsi -AS
-# 5. methodology_5_saa      -> Methodology 5: Sample Average Approximation 
+# 1. CVaRCC                 -> Methodology 1: CVaRCC
+# 2. methodology_5_saa      -> Methodology 5: Sample Average Approximation 
 #
 # =============================================================================
 
@@ -555,6 +553,8 @@ def CVaRCC(
 
         if unit_slope:
             # Trial kappa inside bracket
+            if H_C > 0.0:
+                H_C = np.max([H_C, 1e-12])
             kappa_trial_list = kappa_c - theta_arrays * H_C
 
             # Boolean mask: values inside bracket
