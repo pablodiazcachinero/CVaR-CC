@@ -1,11 +1,11 @@
 from __future__ import annotations
-from typing import Dict, Tuple, Any, List, Iterable
+from typing import Dict, Tuple, Any, Iterable
 import numpy as np
 
 
 from problems import BaseProblem, _all_indices
 from solvers import VarCvarLPCache
-from logger import get_logger, format_dict_values
+from logger import get_logger
 
 # =============================================================================
 # This part implements the methodology used in the paper where all methods
