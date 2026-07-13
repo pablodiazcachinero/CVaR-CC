@@ -529,7 +529,7 @@ def CVaRCC(
     
     # Update safe incumbent
     x_safe, kappa_safe, H_safe = x_kappa_l, kappa_l, H_l
-    cvar_safe, g_safe = cvar_l, g_l
+    cvar_safe, g_safe, obj_safe = cvar_l, g_l, obj_l
 
     if abs(H_l) <= eps_h:
         cc_prob = np.mean(g_l <= 0)
@@ -568,7 +568,7 @@ def CVaRCC(
                     log.info(f"          H_l={H_l}, H_u={H_u}.")
                 kappa_trial = 0.5 * (kappa_l + kappa_u)
             else:
-                # First value that is inside the bracket
+                # First value that is True in inside
                 idx = inside.argmax()
                 slope = theta_arrays[idx]
                 kappa_trial = kappa_trial_list[idx]
@@ -589,10 +589,10 @@ def CVaRCC(
         
         if logger:
             log.info("-"*50)
-            log.info(f"Iter {n}: w_n: {kappa_u - kappa_l:.6f}, theta: {slope:.6f}")
-            log.info(f"         kappa_l={kappa_l:.7f}, H(kappa_l)={H_l:.7f}, cvar_l={cvar_l:.4f}")
-            log.info(f"         kappa_u={kappa_u:.7f}, H(kappa_u)={H_u:.7f}, cvar_u={cvar_u:.4f}")
-            log.info(f"         kappa_t={kappa_trial:.7f}, H(kappa_t)={H_trial:.7f}, cvar_t={cvar_trial:.4f}")
+            log.info(f"Iter {n}: w_n: {kappa_u - kappa_l}, theta: {slope:.6f}")
+            log.info(f"         kappa_l={kappa_l}, H(kappa_l)={H_l}, cvar_l={cvar_l}")
+            log.info(f"         kappa_u={kappa_u}, H(kappa_u)={H_u}, cvar_u={cvar_u}")
+            log.info(f"         kappa_t={kappa_trial}, H(kappa_t)={H_trial}, cvar_t={cvar_trial}")
 
 
         if H_trial <= 0:
@@ -631,10 +631,10 @@ def CVaRCC(
                 log = log if logger else None,
             )
             if logger:
-                log.info(f"Iter {n}: w_n: {kappa_u - kappa_l:.6f}, w_old: {w_old:.6f}")
-                log.info(f"         kappa_l={kappa_l:.7f}, H(kappa_l)={H_l:.7f}, cvar_l={cvar_l:.4f}")
-                log.info(f"         kappa_u={kappa_u:.7f}, H(kappa_u)={H_u:.7f}, cvar_u={cvar_u:.4f}")
-                log.info(f"         kappa_t={kappa_trial:.7f}, H(kappa_t)={H_trial:.7f}, cvar_t={cvar_trial:.4f}")
+                log.info(f"Iter {n}: w_n: {kappa_u - kappa_l}, w_old: {w_old:.6f}")
+                log.info(f"         kappa_l={kappa_l}, H(kappa_l)={H_l}, cvar_l={cvar_l}")
+                log.info(f"         kappa_u={kappa_u}, H(kappa_u)={H_u}, cvar_u={cvar_u}")
+                log.info(f"         kappa_t={kappa_trial}, H(kappa_t)={H_trial}, cvar_t={cvar_trial}")
 
             if H_trial <= 0:
                 kappa_l, H_l, Omega_l = kappa_trial, H_trial, Omega_trial
