@@ -554,7 +554,7 @@ def CVaRCC(
         if unit_slope:
             # Trial kappa inside bracket
             if H_C > 0.0:
-                H_C = np.max([H_C, 1e-12])
+                H_C = np.max([H_C, eps_h])
             kappa_trial_list = kappa_c - theta_arrays * H_C
 
             # Boolean mask: values inside bracket
@@ -571,6 +571,7 @@ def CVaRCC(
                 # First value that is True in inside
                 idx = inside.argmax()
                 slope = theta_arrays[idx]
+                theta_arrays = theta_arrays[idx:] # If small value of theta is used, discard larger values for next iteration
                 kappa_trial = kappa_trial_list[idx]
         else:
             kappa_trial = 0.5 * (kappa_l + kappa_u)
