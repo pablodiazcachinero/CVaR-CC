@@ -37,6 +37,7 @@ class ExperimentConfig:
     eps_h: float = 1e-6
     eps_k: float = 1e-6
     theta_min: float = 1e-3
+    max_iter: int = 100
 
 
 
@@ -84,7 +85,7 @@ class ExperimentRunner:
                 kappa_u=self.cfg.kappa_u,
                 unit_slope=False,
                 AS=False,
-                max_iter=100,
+                max_iter=self.cfg.max_iter,
                 logger=self.cfg.logger
             )
         elif method == 2: 
@@ -98,7 +99,7 @@ class ExperimentRunner:
                 unit_slope=True,
                 AS=False,
                 theta_min=self.cfg.theta_min,
-                max_iter=100,
+                max_iter=self.cfg.max_iter,
                 logger=self.cfg.logger
             )
         elif method == 3: 
@@ -111,7 +112,7 @@ class ExperimentRunner:
                 kappa_u=self.cfg.kappa_u,
                 unit_slope=False,
                 AS=True,
-                max_iter=100,
+                max_iter=self.cfg.max_iter,
                 logger=self.cfg.logger
             )
         elif method == 4: 
@@ -125,7 +126,7 @@ class ExperimentRunner:
                 unit_slope=True,
                 AS=True,
                 theta_min=self.cfg.theta_min,
-                max_iter=100,
+                max_iter=self.cfg.max_iter,
                 logger=self.cfg.logger
             )
         elif method == 5: 
