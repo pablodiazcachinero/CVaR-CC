@@ -375,6 +375,9 @@ def ActiveSetCG(
                     log.info(f"         Difference kappa-CVaR: {kappa-cvar_r}.")
                 return warm, H_r, obj_r, Omega, r, g_r, cvar_r, nvars_r, ncons_r
             else:
+                if log is not None:
+                    log.info("         Numerical Stagnation: No new scenarios to add. Use all.")
+                print("Numerical Stagnation: No new scenarios to add. Use all.")
                 break
     
     Omega = set(_all_indices(problem))
@@ -553,8 +556,6 @@ def CVaRCC(
 
         if unit_slope:
             # Trial kappa inside bracket
-            if H_C > 0.0:
-                H_C = np.max([H_C, eps_h])
             kappa_trial_list = kappa_c - theta_arrays * H_C
 
             # Boolean mask: values inside bracket
@@ -657,7 +658,13 @@ def CVaRCC(
                 kappa_u, H_u, Omega_u = kappa_trial, H_trial, Omega_trial
         
         x_kappa_c, kappa_c, H_C = x_kappa_trial, kappa_trial, H_trial
-    
+        # Crop H_C if positive
+        if H_C > 0.0:
+                H_C = np.max([H_C, eps_h])
+        if logger:
+            log.info(f"Iter {n}: Updated bracket: kappa_l={kappa_l}, H(kappa_l)={H_l}, kappa_u={kappa_u}, H(kappa_u)={H_u}")
+            log.info(f"         x_kappa_c: {x_kappa_c}, kappa_c={kappa_c}, H_C={H_C}")
+            
     cc_prob = np.mean(g_safe <= 0)
     rep = problem.report(x_safe, H_safe, cvar_safe, obj_safe)
     rep.update({

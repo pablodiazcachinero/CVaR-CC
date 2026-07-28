@@ -507,7 +507,7 @@ class Problem4(BaseProblem):
         return self.compute_scenario_violations(snapshot["x1"], snapshot["x2"], snapshot["x3"])
 
     def report(self, snapshot: Dict[str, Any], eta: float, cvar: float, obj: float) -> Dict[str, Any]:
-        return {"fobj": obj, "x1": "", "x2": ""}
+        return {"fobj": obj, "x1": snapshot["x1"], "x2": snapshot["x2"], "x3": snapshot["x3"]}
 
     def saa_solve(self, alpha: float) -> Dict[str, Any]:
         S, T = self.S, self.T
