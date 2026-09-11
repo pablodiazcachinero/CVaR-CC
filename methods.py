@@ -417,7 +417,7 @@ def CVaRCC(
     problem : BaseProblem
         Problem to solve, see problems.py for details.
     pf0 : float
-        Chance-constraint probability level, must be in (0,1) 
+        Chance-constraint probability level (reliability), must be in (0,1) 
     eps_h : float, optional
         Residual tolerance, by default 1e-6
     eps_k : float, optional
