@@ -484,7 +484,7 @@ def CVaRCC(
 
     # Solve for upper bound
     if kappa_u is None:
-        kappa_u = - H_l
+        kappa_u = 1.0
         x_kappa_u, H_u, obj_u, Omega_u, r_u, g_u, cvar_u, nvars_u, ncons_u = ActiveSetCG(
             problem = problem,
             pf0 = pf0,
