@@ -8,10 +8,10 @@ import pytz
 
 def get_logger(
     name: str,
-    logs_path: str = None,
-    level: Union[int, str] = "INFO",
+    logs_path: str | None = None,
+    level: int | str = "INFO",
     console: bool = True,
-    console_level: Union[int, str] = "WARNING",
+    console_level: int | str = "WARNING",
 ) -> logging.Logger:
 
     if name in logging.Logger.manager.loggerDict:

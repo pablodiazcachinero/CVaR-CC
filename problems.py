@@ -5,23 +5,31 @@
 # =================================================
 
 from __future__ import annotations
-from typing import Dict, Tuple, Any, Optional, Iterable
+
+from collections.abc import Iterable
+from typing import Any
+
 import numpy as np
-from pyomo.environ import (
-    ConcreteModel, Var, NonNegativeReals, Reals, Constraint, Binary, Param,
-    Objective, minimize, value
-)
 import pyomo.environ as pyo
-from scipy.optimize import minimize as scipy_minimize
+from pyomo.environ import (
+    Binary,
+    ConcreteModel,
+    Constraint,
+    NonNegativeReals,
+    Objective,
+    Reals,
+    Var,
+    minimize,
+    value,
+)
 
 from solvers import gurobi_solve, ipopt_solve
-
 
 # ==========================
 # Utilities
 # ==========================
 
-def _all_indices(problem: "BaseProblem"):
+def _all_indices(problem: BaseProblem):
     """Return range of all scenario indices for the loaded problem."""
     if getattr(problem, "ne", None) is not None:
         return range(problem.ne)
@@ -52,32 +60,32 @@ class BaseProblem:
         raise NotImplementedError
 
     # Common hooks:   
-    def deterministic_avg(self) -> Dict[str, Any]:
+    def deterministic_avg(self) -> dict[str, Any]:
         """
         Solve the deterministic approximation of the problem.
         """
         raise NotImplementedError
 
     def SolveMaster(self, Omega: Iterable[int], kappa: float, alpha: float,
-        warm: Optional[Dict[str, Any]]) -> Tuple[Dict[str, Any], float, float, np.ndarray]:
+        warm: dict[str, Any] | None) -> tuple[dict[str, Any], float, float, np.ndarray]:
         """
         Solve the restricted master problem with subset of scenarios Ω.
         """
         raise NotImplementedError
 
-    def eval_g(self, snapshot: Dict[str, Any]) -> np.ndarray:
+    def eval_g(self, snapshot: dict[str, Any]) -> np.ndarray:
         """
         Compute g(x, ξ) for a given solution snapshot.
         """
         raise NotImplementedError
 
-    def report(self, snapshot: Dict[str, Any], eta: float, cvar: float, obj: float) -> Dict[str, Any]:
+    def report(self, snapshot: dict[str, Any], eta: float, cvar: float, obj: float) -> dict[str, Any]:
         """
         Build the results dictionary for logging and CSV output.
         """
         raise NotImplementedError
 
-    def saa_solve(self, alpha: float) -> Dict[str, Any]:
+    def saa_solve(self, alpha: float) -> dict[str, Any]:
         """
         Solve the Sample Average Approximation formulation.
         """
@@ -111,7 +119,7 @@ class Problem1(BaseProblem):
     def g_eval(self, x1: float, x2: float) -> np.ndarray:
         return self.lambda_1*x1 + (self.lambda_2+3.0)*x2 - 5.0
 
-    def deterministic_avg(self) -> Dict[str, Any]:
+    def deterministic_avg(self) -> dict[str, Any]:
         m = ConcreteModel()
         m.x1 = Var(bounds=(-10, 10))
         m.x2 = Var(bounds=(-10, 10))
@@ -150,14 +158,14 @@ class Problem1(BaseProblem):
         gvec = self.g_eval(snapshot["x1"], snapshot["x2"])
         return snapshot, float(value(m.eta)), float(value(m.obj)), gvec, sum(1 for _ in m.component_data_objects(pyo.Var, active=True)), sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))
 
-    def eval_g(self, snapshot: Dict[str, Any]) -> np.ndarray:
+    def eval_g(self, snapshot: dict[str, Any]) -> np.ndarray:
         return self.g_eval(snapshot["x1"], snapshot["x2"])
 
-    def report(self, snapshot: Dict[str, Any], eta: float, cvar: float, obj: float) -> Dict[str, Any]:
+    def report(self, snapshot: dict[str, Any], eta: float, cvar: float, obj: float) -> dict[str, Any]:
         return {"fobj": -(snapshot["x1"] + snapshot["x2"]),
                 "x1": snapshot["x1"], "x2": snapshot["x2"]}
 
-    def saa_solve(self, alpha: float) -> Dict[str, Any]:
+    def saa_solve(self, alpha: float) -> dict[str, Any]:
         S = self.ne
         lam1, lam2 = self.lambda_1, self.lambda_2
         X1_MAX = X2_MAX = 20.0
@@ -205,7 +213,7 @@ class Problem2(BaseProblem):
     def g_eval(self, x1: float, x2: float) -> np.ndarray:
         return x2 - self.lambda_1*(x1**2) - self.lambda_2
 
-    def deterministic_avg(self) -> Dict[str, Any]:
+    def deterministic_avg(self) -> dict[str, Any]:
         m = ConcreteModel()
         m.x1 = Var(bounds=(0.0, 5))
         m.x2 = Var(bounds=(-5, 5))
@@ -243,14 +251,14 @@ class Problem2(BaseProblem):
         gvals = self.g_eval(snapshot["x1"], snapshot["x2"])
         return snapshot, float(value(m.eta)), float(value(m.obj)), gvals, sum(1 for _ in m.component_data_objects(pyo.Var, active=True)), sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))
 
-    def eval_g(self, snapshot: Dict[str, Any]) -> np.ndarray:
+    def eval_g(self, snapshot: dict[str, Any]) -> np.ndarray:
         return self.g_eval(snapshot["x1"], snapshot["x2"])
 
-    def report(self, snapshot: Dict[str, Any], eta: float, cvar: float, obj: float) -> Dict[str, Any]:
+    def report(self, snapshot: dict[str, Any], eta: float, cvar: float, obj: float) -> dict[str, Any]:
         return {"fobj": snapshot["x1"]**2 + snapshot["x2"]**2,
                 "x1": snapshot["x1"], "x2": snapshot["x2"]}
 
-    def saa_solve(self, alpha: float) -> Dict[str, Any]:
+    def saa_solve(self, alpha: float) -> dict[str, Any]:
         ne = self.ne
         lam1, lam2 = self.lambda_1, self.lambda_2
         bigM = 20.0
@@ -297,7 +305,7 @@ class Problem3(BaseProblem):
     def g_eval(self, x1: float, x2: float) -> np.ndarray:
         return np.maximum(7.0 - self.w1*x1 - x2, 4.0 - self.w2*x1 - x2)
 
-    def deterministic_avg(self) -> Dict[str, Any]:
+    def deterministic_avg(self) -> dict[str, Any]:
         w1_bar = float(self.w1.mean())
         w2_bar = float(self.w2.mean())
         m = ConcreteModel()
@@ -338,14 +346,14 @@ class Problem3(BaseProblem):
         gvec = self.g_eval(snapshot["x1"], snapshot["x2"])
         return snapshot, float(value(m.eta)), float(value(m.obj)), gvec, sum(1 for _ in m.component_data_objects(pyo.Var, active=True)), sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))
 
-    def eval_g(self, snapshot: Dict[str, Any]) -> np.ndarray:
+    def eval_g(self, snapshot: dict[str, Any]) -> np.ndarray:
         return self.g_eval(snapshot["x1"], snapshot["x2"])
 
-    def report(self, snapshot: Dict[str, Any], eta: float, cvar: float, obj: float) -> Dict[str, Any]:
+    def report(self, snapshot: dict[str, Any], eta: float, cvar: float, obj: float) -> dict[str, Any]:
         return {"fobj": snapshot["x1"] + snapshot["x2"],
                 "x1": snapshot["x1"], "x2": snapshot["x2"]}
 
-    def saa_solve(self, alpha: float) -> Dict[str, Any]:
+    def saa_solve(self, alpha: float) -> dict[str, Any]:
         S = self.ne
         w1, w2 = self.w1, self.w2
         bigM = 7.0
@@ -438,7 +446,7 @@ class Problem4(BaseProblem):
             g[j] = worst
         return g
 
-    def deterministic_avg(self) -> Dict[str, Any]:
+    def deterministic_avg(self) -> dict[str, Any]:
         T = self.T
         c1, c2, c3 = self.c
         m = ConcreteModel()
@@ -503,13 +511,13 @@ class Problem4(BaseProblem):
         gvec = self.compute_scenario_violations(snapshot["x1"], snapshot["x2"], snapshot["x3"])
         return snapshot, float(value(m.eta)), float(value(m.obj)), gvec, sum(1 for _ in m.component_data_objects(pyo.Var, active=True)), sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))
 
-    def eval_g(self, snapshot: Dict[str, Any]) -> np.ndarray:
+    def eval_g(self, snapshot: dict[str, Any]) -> np.ndarray:
         return self.compute_scenario_violations(snapshot["x1"], snapshot["x2"], snapshot["x3"])
 
-    def report(self, snapshot: Dict[str, Any], eta: float, cvar: float, obj: float) -> Dict[str, Any]:
+    def report(self, snapshot: dict[str, Any], eta: float, cvar: float, obj: float) -> dict[str, Any]:
         return {"fobj": obj, "x1": snapshot["x1"], "x2": snapshot["x2"], "x3": snapshot["x3"]}
 
-    def saa_solve(self, alpha: float) -> Dict[str, Any]:
+    def saa_solve(self, alpha: float) -> dict[str, Any]:
         S, T = self.S, self.T
         c1, c2, c3 = self.c
         bigM = 25_000
@@ -560,6 +568,115 @@ class Problem4(BaseProblem):
         cc_prob = sum(1 for j in range(S) if m.y[j].value >= 0.5) / S
 
         return {"fobj": fobj, "VaR": eta_opt, "CVaR": cvar_opt, 
+                "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
+                "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
+                "CC_prob": cc_prob, 
+                "H": np.quantile(g_vals, alpha, method="inverted_cdf")}
+
+
+# ==========================
+# Problem 5
+# ==========================
+
+class Problem5(BaseProblem):
+    name = "prob5"
+
+    def sample_random(self, seed: int, ne: int):
+        np.random.seed(seed)
+        self.ne = ne
+        self.lambda_1 = np.random.normal( 0.0, 1.0, ne)
+        self.lambda_2 = np.random.normal( 0.0, 2.0, ne)
+
+    def g_eval(self, x1: float, x2: float, x3: float) -> np.ndarray:
+        g1 = -x1 + self.lambda_1 + 5*x2*self.lambda_2 - 2*x3*(self.lambda_1 - self.lambda_2)**2
+        g2 = -x1*(1 - self.lambda_2) + x2*self.lambda_1**2 - x3*self.lambda_1**3
+        return np.maximum(g1, g2)
+
+    def deterministic_avg(self) -> dict[str, Any]:
+        m = ConcreteModel()
+        m.x1 = Var(bounds=(0.5, 4))
+        m.x2 = Var(bounds=(-2, 2))
+        m.x3 = Var(bounds=(-0.3, 0.3))
+        m.obj= Objective(
+            expr=m.x1+m.x1**2 + m.x2+m.x2**2 + m.x3+m.x3**2,
+            sense=minimize
+        )
+        m.con1= Constraint(
+            expr=-m.x1 + self.lambda_1.mean() + 5*m.x2*self.lambda_2.mean() - 2*m.x3*(self.lambda_1.mean() - self.lambda_2.mean())**2 <= 0
+        )
+        m.con2= Constraint(
+            expr=-m.x1*(1 - self.lambda_2.mean()) + m.x2*self.lambda_1.mean()**2 - m.x3*self.lambda_1.mean()**3 <= 0
+            )
+        gurobi_solve(m)
+        return {"x1": float(value(m.x1)), "x2": float(value(m.x2)), "x3": float(value(m.x3))}
+
+    def SolveMaster(self, Omega, kappa, alpha, warm):
+        S = self.ne
+        inv = 1.0/(1.0 - alpha)
+        pj = 1.0/S
+        Omega_set = set(Omega)
+        is_full = (len(Omega_set) == S and Omega_set == set(range(S)))
+        O = range(S) if is_full else sorted(Omega_set)
+
+        m = ConcreteModel()
+        m.S = O
+
+        if warm is None:
+            m.x1 = Var(bounds=(0.5, 4))
+            m.x2 = Var(bounds=(-2, 2))
+            m.x3 = Var(bounds=(-0.3, 0.3))
+        else:
+            m.x1 = Var(bounds=(0.5, 4), initialize=float(warm.get("x1", 4.0)))
+            m.x2 = Var(bounds=(-5, 5),  initialize=float(warm.get("x2", -0.2)))
+            m.x3 = Var(bounds=(-0.3, 0.3),  initialize=float(warm.get("x3", 0.09)))
+
+        m.eta= Var(domain=Reals)
+        m.v  = Var(m.S, domain=NonNegativeReals)
+        m.obj= Objective(expr=m.x1+m.x1**2 + m.x2+m.x2**2 + m.x3+m.x3**2, sense=minimize)
+        def viol1(mm, j):
+            return mm.v[j] >= -mm.x1 + self.lambda_1[j] + 5*mm.x2*self.lambda_2[j] - 2*mm.x3*(self.lambda_1[j] - self.lambda_2[j])**2 - mm.eta
+        def viol2(mm, j):
+            return mm.v[j] >= -mm.x1*(1 - self.lambda_2[j]) + mm.x2*self.lambda_1[j]**2 - mm.x3*self.lambda_1[j]**3 - mm.eta
+        m.viol1=Constraint(m.S, rule=viol1)
+        m.viol2=Constraint(m.S, rule=viol2)
+        m.cvar=Constraint(expr=m.eta + inv*pj*sum(m.v[j] for j in m.S) <= kappa)
+        gurobi_solve(m)
+        snapshot = {"x1": float(value(m.x1)), "x2": float(value(m.x2)), "x3": float(value(m.x3))}
+        gvals = self.g_eval(snapshot["x1"], snapshot["x2"], snapshot["x3"])
+        return snapshot, float(value(m.eta)), float(value(m.obj)), gvals, sum(1 for _ in m.component_data_objects(pyo.Var, active=True)), sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))
+
+    def eval_g(self, snapshot: dict[str, Any]) -> np.ndarray:
+        return self.g_eval(snapshot["x1"], snapshot["x2"], snapshot["x3"])
+
+    def report(self, snapshot: dict[str, Any], eta: float, cvar: float, obj: float) -> dict[str, Any]:
+        return {"fobj": snapshot["x1"]**2 + snapshot["x2"]**2,
+                "x1": snapshot["x1"], "x2": snapshot["x2"], "x3": snapshot["x3"]}
+
+    def saa_solve(self, alpha: float) -> dict[str, Any]:
+        ne = self.ne
+        lam1, lam2 = self.lambda_1, self.lambda_2
+        bigM = 20.0
+        m = ConcreteModel()
+        m.x1  = Var(bounds=(0.0, 5))
+        m.x2  = Var(bounds=(-5, 5))
+        m.eta = Var()
+        m.yi  = Var(range(ne), domain=Binary)
+        m.obj = Objective(expr=m.x1**2 + m.x2**2, sense=minimize)
+        m.cons = Constraint(range(ne), rule=lambda mm,j:
+            mm.x2 - lam1[j]*(mm.x1**2) - lam2[j] - mm.eta <= bigM*(1 - mm.yi[j]))
+        m.prob = Constraint(expr=sum(m.yi[j] for j in range(ne))/ne >= alpha)
+        m.etanonpos = Constraint(expr=m.eta <= 0)
+        gurobi_solve(m)
+        x1_opt = float(value(m.x1))
+        x2_opt = float(value(m.x2))
+        eta_opt = float(value(m.eta))
+        fobj   = float(value(m.obj))
+        g_vals = x2_opt - lam1*(x1_opt**2) - lam2
+        z_vals = np.maximum(0.0, g_vals - eta_opt)
+        cvar   = eta_opt + z_vals.mean()/(1-alpha)
+        cc_prob = sum(1 for j in range(ne) if m.yi[j].value >= 0.5) / ne
+
+        return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": eta_opt, "CVaR": cvar, 
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
                 "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
                 "CC_prob": cc_prob, 

@@ -1,14 +1,15 @@
 from __future__ import annotations
-import time
-import csv
-import pathlib
-import contextlib
-import io
-from dataclasses import dataclass
-from typing import Dict, Any, List
 
-from problems import BaseProblem, Problem1, Problem2, Problem3, Problem4
+import contextlib
+import csv
+import io
+import pathlib
+import time
+from dataclasses import dataclass
+from typing import Any
+
 from methods import CVaRCC, methodology_5_saa
+from problems import BaseProblem, Problem1, Problem2, Problem3, Problem4
 
 # ==========================
 # CSV HEADER
@@ -16,19 +17,19 @@ from methods import CVaRCC, methodology_5_saa
 # The COMMON_HEADER tuple defines the column names that will be written
 # into the output CSV file for every experiment. Each row in the results
 # corresponds to a single run of a given method on a selected problem,
-# with a specific seed, probability level (pf0), and number of scenarios (ne).
+# with a specific seed, probability level (p), and number of scenarios (ne).
 
 COMMON_HEADER = (
-    "method","problem","seed","pf0","ne",
+    "method","problem","seed","p","ne",
     "fobj","x1","x2","H","CVaR","slope","iters","time_s",
     "nvars","ncons","CC_prob","kappa","VaR"
 )
 
 @dataclass
 class ExperimentConfig:
-    seeds: List[int]
-    pf_vals: List[float]
-    ne_vals: List[int]
+    seeds: list[int]
+    pf_vals: list[float]
+    ne_vals: list[int]
     csv_path: str = "RESULTS_ALLs.csv"
     logger: bool = False
     # Tuning parameters for the CVaRCC method
@@ -71,14 +72,14 @@ class ExperimentRunner:
             with path.open("w", newline="") as f:
                 csv.writer(f).writerow(COMMON_HEADER)
 
-    def solve_instance(self, method: int, seed: int, pf0: float, ne: int) -> Dict[str, Any]:
+    def solve_instance(self, method: int, seed: int, p: float, ne: int) -> dict[str, Any]:
         t0 = time.perf_counter()
         self.problem.sample_random(seed, ne)
 
         if   method == 1: 
             out = CVaRCC(
                 problem=self.problem,
-                pf0=pf0,
+                p=p,
                 eps_h=self.cfg.eps_h,
                 eps_k=self.cfg.eps_k,
                 kappa_l=self.cfg.kappa_l,
@@ -91,7 +92,7 @@ class ExperimentRunner:
         elif method == 2: 
             out = CVaRCC(
                 problem=self.problem,
-                pf0=pf0,
+                p=p,
                 eps_h=self.cfg.eps_h,
                 eps_k=self.cfg.eps_k,
                 kappa_l=self.cfg.kappa_l,
@@ -105,7 +106,7 @@ class ExperimentRunner:
         elif method == 3: 
             out = CVaRCC(
                 problem=self.problem,
-                pf0=pf0,
+                p=p,
                 eps_h=self.cfg.eps_h,
                 eps_k=self.cfg.eps_k,
                 kappa_l=self.cfg.kappa_l,
@@ -118,7 +119,7 @@ class ExperimentRunner:
         elif method == 4: 
             out = CVaRCC(
                 problem=self.problem,
-                pf0=pf0,
+                p=p,
                 eps_h=self.cfg.eps_h,
                 eps_k=self.cfg.eps_k,
                 kappa_l=self.cfg.kappa_l,
@@ -130,7 +131,7 @@ class ExperimentRunner:
                 logger=self.cfg.logger
             )
         elif method == 5: 
-            out = methodology_5_saa(self.problem, pf0)
+            out = methodology_5_saa(self.problem, p)
         else:
             raise ValueError("Unknown method. Use 1, 2, 3, 4 or 5.")
 
@@ -143,14 +144,14 @@ class ExperimentRunner:
         for pf in self.cfg.pf_vals:
             for sd in self.cfg.seeds:
                 for ne in self.cfg.ne_vals:
-                    print(f"→ method={method}, problem={self.problem.name}, seed={sd}, pf0={pf}, ne={ne} …", end="", flush=True)
+                    print(f"→ method={method}, problem={self.problem.name}, seed={sd}, p={pf}, ne={ne} …", end="", flush=True)
                     with contextlib.redirect_stdout(io.StringIO()):
                         rec = self.solve_instance(method, sd, pf, ne)
 
                     row = {
                         "method": method,
                         "problem": self.problem.name,
-                        "seed": sd, "pf0": pf, "ne": ne,
+                        "seed": sd, "p": pf, "ne": ne,
                         "fobj": rec.get("fobj",""),
                         "x1": rec.get("x1",""),
                         "x2": rec.get("x2",""),
@@ -167,7 +168,7 @@ class ExperimentRunner:
                     }
 
                     with csv_path.open("a", newline="") as f:
-                        w = csv.DictWriter(f, fieldnames=COMMON_HEADER)
+                        w = csv.dictWriter(f, fieldnames=COMMON_HEADER)
                         w.writerow(row)
                     print("ok")
         print(f"\nAccumulated results in: {csv_path.resolve()}\n")

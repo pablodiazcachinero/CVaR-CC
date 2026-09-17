@@ -1,9 +1,17 @@
 from __future__ import annotations
-from typing import Tuple
+
 import numpy as np
 from pyomo.environ import (
-    ConcreteModel, Var, NonNegativeReals, Reals, Constraint, Param,
-    Objective, minimize, value, SolverFactory
+    ConcreteModel,
+    Constraint,
+    NonNegativeReals,
+    Objective,
+    Param,
+    Reals,
+    SolverFactory,
+    Var,
+    minimize,
+    value,
 )
 
 # ====================================
@@ -49,7 +57,7 @@ class VarCvarLPCache:
         m.cons = Constraint(m.I, rule=lambda mm, i: mm.z[i] + mm.eta >= mm.g[i])  # z >= g - eta
         self.model = m
 
-    def solve(self, g_vals: np.ndarray) -> Tuple[float, float]:
+    def solve(self, g_vals: np.ndarray) -> tuple[float, float]:
         g_vals = np.asarray(g_vals, dtype=float)
         if len(g_vals) != self.n:
             raise ValueError(f"VarCvarLPCache size mismatch: expected {self.n}, got {len(g_vals)}")

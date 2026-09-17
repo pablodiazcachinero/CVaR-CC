@@ -1,11 +1,13 @@
 from __future__ import annotations
-from typing import Dict, Tuple, Any, Iterable
+
+from collections.abc import Iterable
+from typing import Any
+
 import numpy as np
 
-
+from logger import get_logger
 from problems import BaseProblem, _all_indices
 from solvers import VarCvarLPCache
-from logger import get_logger
 
 # =============================================================================
 # This part implements the methodology used in the paper where all methods
@@ -24,33 +26,33 @@ from logger import get_logger
 
 def BisectionCVaRCC(
     problem: BaseProblem,
-    pf0: float,
+    p: float,
     eps_h: float = 1e-6,
     eps_k: float = 1e-6,
     kappa_l: float = 0.0,
-    kappa_u: float = None,
+    kappa_u: float | None = None,
     max_iter: int = 50,
     warm: Any = None,
     logger: bool = True,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     if logger:
         log = get_logger("BisectionCVaRCC", level="INFO")
-        log.info(f"Starting BisectionCVaRCC for problem {problem.name} with pf0={pf0}, eps_h={eps_h}, eps_k={eps_k}, max_iter={max_iter}")
+        log.info(f"Starting BisectionCVaRCC for problem {problem.name} with p={p}, eps_h={eps_h}, eps_k={eps_k}, max_iter={max_iter}")
 
     # Fix scenarios used (ALL)
     Omega_all = _all_indices(problem)
     n_all = len(list(Omega_all))
-    varlp = VarCvarLPCache(n_all, pf0)
+    varlp = VarCvarLPCache(n_all, p)
 
     # Solve for lower bound
-    x_kappa_l, _, obj_l, g_l, nvars_l, ncons_l = problem.SolveMaster(Omega_all, kappa_l, pf0, warm=warm)
+    x_kappa_l, _, obj_l, g_l, nvars_l, ncons_l = problem.SolveMaster(Omega_all, kappa_l, p, warm=warm)
     eta_l, cvar_l = varlp.solve(np.asarray(g_l))
-    H_l = np.quantile(g_l, pf0, method="inverted_cdf")
+    H_l = np.quantile(g_l, p, method="inverted_cdf")
     
     # Solve for upper bound
-    x_kappa_u, _, obj_u, g_u, nvars_u, ncons_u = problem.SolveMaster(Omega_all, kappa_u, pf0, warm=x_kappa_l)
+    x_kappa_u, _, obj_u, g_u, nvars_u, ncons_u = problem.SolveMaster(Omega_all, kappa_u, p, warm=x_kappa_l)
     eta_u, cvar_u = varlp.solve(np.asarray(g_u))
-    H_u = np.quantile(g_u, pf0, method="inverted_cdf")
+    H_u = np.quantile(g_u, p, method="inverted_cdf")
 
     if logger:
         log.info("Initial bracket:")
@@ -82,9 +84,9 @@ def BisectionCVaRCC(
         n += 1
 
         kappa_c = 0.5 * (kappa_l + kappa_u)
-        x_kappa_c, _, obj_c, g_c, nvars_c, ncons_c = problem.SolveMaster(Omega_all, kappa_c, pf0, warm=x_kappa_c)
+        x_kappa_c, _, obj_c, g_c, nvars_c, ncons_c = problem.SolveMaster(Omega_all, kappa_c, p, warm=x_kappa_c)
         eta_c, cvar_c = varlp.solve(np.asarray(g_c))
-        H_c = np.quantile(g_c, pf0, method="inverted_cdf")
+        H_c = np.quantile(g_c, p, method="inverted_cdf")
 
         if logger:
             log.info("-"*50)
@@ -122,34 +124,34 @@ def BisectionCVaRCC(
 
 def DampedUnitSlopeCVaRCC(
     problem: BaseProblem,
-    pf0: float,
+    p: float,
     eps_h: float = 1e-6,
     eps_k: float = 1e-6,
     kappa_l: float = 0.0,
-    kappa_u: float = None,
+    kappa_u: float | None = None,
     theta_min: float = 1e-3,
     max_iter: int = 50,
     warm: Any = None,
     logger: bool = True,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     if logger:
         log = get_logger("DampedUnitSlopeCVaRCC", level="INFO")
-        log.info(f"Starting DampedUnitSlopeCVaRCC for problem {problem.name} with pf0={pf0}, eps_h={eps_h}, eps_k={eps_k}, max_iter={max_iter}")
+        log.info(f"Starting DampedUnitSlopeCVaRCC for problem {problem.name} with p={p}, eps_h={eps_h}, eps_k={eps_k}, max_iter={max_iter}")
 
     # Fix scenarios used (ALL)
     Omega_all = _all_indices(problem)
     n_all = len(list(Omega_all))
-    varlp = VarCvarLPCache(n_all, pf0)
+    varlp = VarCvarLPCache(n_all, p)
 
     # Solve for lower bound
-    x_kappa_l, _, obj_l, g_l, nvars_l, ncons_l = problem.SolveMaster(Omega_all, kappa_l, pf0, warm=warm)
+    x_kappa_l, _, obj_l, g_l, nvars_l, ncons_l = problem.SolveMaster(Omega_all, kappa_l, p, warm=warm)
     eta_l, cvar_l = varlp.solve(np.asarray(g_l))
-    H_l = np.quantile(g_l, pf0, method="inverted_cdf")
+    H_l = np.quantile(g_l, p, method="inverted_cdf")
     
     # Solve for upper bound
-    x_kappa_u, _, obj_u, g_u, nvars_u, ncons_u = problem.SolveMaster(Omega_all, kappa_u, pf0, warm=x_kappa_l)
+    x_kappa_u, _, obj_u, g_u, nvars_u, ncons_u = problem.SolveMaster(Omega_all, kappa_u, p, warm=x_kappa_l)
     eta_u, cvar_u = varlp.solve(np.asarray(g_u))
-    H_u = np.quantile(g_u, pf0, method="inverted_cdf")
+    H_u = np.quantile(g_u, p, method="inverted_cdf")
 
     if logger:
         log.info("Initial bracket:")
@@ -197,7 +199,7 @@ def DampedUnitSlopeCVaRCC(
                 log.info(f"          Switching to BisectionCVaRCC with bracket kappa_l={kappa_l}, kappa_u={kappa_u}.")
                 log.info(f"          H_l={H_l}, H_u={H_u}.")
             return BisectionCVaRCC(
-                problem, pf0, eps_h, eps_k, kappa_l, kappa_u, max_iter - n, warm=x_safe, logger=logger
+                problem, p, eps_h, eps_k, kappa_l, kappa_u, max_iter - n, warm=x_safe, logger=logger
             )
         
         # First value that is inside the bracket
@@ -205,9 +207,9 @@ def DampedUnitSlopeCVaRCC(
         slope = theta_arrays[idx]
         kappa_trial = kappa_trial_list[idx]  
 
-        x_kappa_trial, _, obj_trial, g_trial, nvars_trial, ncons_trial = problem.SolveMaster(Omega_all, kappa_trial, pf0, warm=x_kappa_c)
+        x_kappa_trial, _, obj_trial, g_trial, nvars_trial, ncons_trial = problem.SolveMaster(Omega_all, kappa_trial, p, warm=x_kappa_c)
         eta_trial, cvar_trial = varlp.solve(np.asarray(g_trial))
-        H_trial = np.quantile(g_trial, pf0, method="inverted_cdf")
+        H_trial = np.quantile(g_trial, p, method="inverted_cdf")
         
         if logger:
             log.info("-"*50)
@@ -241,7 +243,7 @@ def DampedUnitSlopeCVaRCC(
             if logger:
                 log.info(f"Iter {n}: No progress in bracket width. Switching to BisectionCVaRCC.")
             return BisectionCVaRCC(
-                problem, pf0, eps_h, eps_k, kappa_l, kappa_u, max_iter - n, warm=x_safe, logger=logger
+                problem, p, eps_h, eps_k, kappa_l, kappa_u, max_iter - n, warm=x_safe, logger=logger
             )
         
         kappa_c, H_C = kappa_trial, H_trial
@@ -263,7 +265,7 @@ def DampedUnitSlopeCVaRCC(
                 log.info("     Switching to BisectionCVaRCC")
 
         return BisectionCVaRCC(
-                problem, pf0, eps_h, eps_k, kappa_l, kappa_u, max_iter - n, warm=x_safe, logger=logger
+                problem, p, eps_h, eps_k, kappa_l, kappa_u, max_iter - n, warm=x_safe, logger=logger
             )
 
 # ======================
@@ -273,13 +275,13 @@ def DampedUnitSlopeCVaRCC(
 
 def ActiveSetCG(
     problem: BaseProblem,
-    pf0: float,
+    p: float,
     kappa: float,
     Omega: set,
     warm: Any = None,
     max_iter: int = 100,
     log: Any = None,
-) -> Tuple[Dict[str, Any], float, float, Iterable, int, np.ndarray, float, int, int]:
+) -> tuple[dict[str, Any], float, float, Iterable, int, np.ndarray, float, int, int]:
     """
     Solve Master Problem using Active Set in case the set Omega is not the full set of scenarios. 
     The method iteratively adds scenarios to the active set until the CVaR constraint is satisfied.
@@ -288,7 +290,7 @@ def ActiveSetCG(
     ----------
     problem : BaseProblem
         Problem to solve
-    pf0 : float
+    p : float
         Chance-constraint probability level, must be in (0,1) 
     kappa : float
         Bound for CVaR-calibrated path
@@ -333,7 +335,7 @@ def ActiveSetCG(
     warm = dict(warm) if warm is not None else None
 
     if log is not None:
-        log.info(f"Active set method: kappa = {kappa}, pf0 = {pf0}, max_iter = {max_iter}.")
+        log.info(f"Active set method: kappa = {kappa}, p = {p}, max_iter = {max_iter}.")
     
     
     cvar_tol = 1e-6
@@ -345,11 +347,11 @@ def ActiveSetCG(
         if log is not None: 
             log.info(f"AS-Iter {r}: Active scen {len(list(Omega))} of {ne_problem} scenarios.")
         # g_r is the losses over the full scenario set
-        warm, _, obj_r, g_r, nvars_r, ncons_r = problem.SolveMaster(Omega, kappa, pf0, warm=warm)
+        warm, _, obj_r, g_r, nvars_r, ncons_r = problem.SolveMaster(Omega, kappa, p, warm=warm)
         g_r = np.asarray(g_r, dtype=float)
         
-        eta_r, cvar_r = VarCvarLPCache(ne_problem, pf0).solve(g_r)
-        H_r = np.quantile(g_r, pf0, method="inverted_cdf")
+        eta_r, cvar_r = VarCvarLPCache(ne_problem, p).solve(g_r)
+        H_r = np.quantile(g_r, p, method="inverted_cdf")
 
         if log is not None: 
             log.info(f"AS-Iter {r}:  CVaR = {cvar_r}, kappa = {kappa}.")
@@ -362,7 +364,7 @@ def ActiveSetCG(
             # Sort losses in decreasing order
             sorted_scen = -np.sort(-g_r)
             # Argmax return the first index where True
-            idx_m = np.argmax(np.cumsum(np.ones(ne_problem)) / ne_problem >= 1-pf0)
+            idx_m = np.argmax(np.cumsum(np.ones(ne_problem)) / ne_problem >= 1-p)
             tail_scen = set(np.where(g_r >= sorted_scen[idx_m])[0])
             subset = tail_scen.issubset(Omega)
             Omega.update(tail_scen)
@@ -381,9 +383,9 @@ def ActiveSetCG(
                 break
     
     Omega = set(_all_indices(problem))
-    warm, _, obj_r, g_r, nvars_r, ncons_r = problem.SolveMaster(Omega, kappa, pf0, warm=warm)
-    eta_r, cvar_r = VarCvarLPCache(ne_problem, pf0).solve(g_r)
-    H_r = np.quantile(g_r, pf0, method="inverted_cdf")
+    warm, _, obj_r, g_r, nvars_r, ncons_r = problem.SolveMaster(Omega, kappa, p, warm=warm)
+    eta_r, cvar_r = VarCvarLPCache(ne_problem, p).solve(g_r)
+    H_r = np.quantile(g_r, p, method="inverted_cdf")
     return warm, H_r, obj_r, Omega, r, g_r, cvar_r, nvars_r, ncons_r
 
 
@@ -394,18 +396,18 @@ def ActiveSetCG(
 
 def CVaRCC(
     problem: BaseProblem,
-    pf0: float,
+    p: float,
     eps_h: float = 1e-6,
     eps_k: float = 1e-6,
     kappa_l: float = 0.0,
-    kappa_u: float = None,
+    kappa_u: float | None = None,
     unit_slope: bool = True,
     AS: bool = True,
     theta_min: float = 1e-3,
     max_iter: int = 50,
     warm: Any = None,
     logger: bool = True,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Solves the Chance-Constratint Optimization problem based on the
     CVaR-Calibrated path approach of *PAPER* developed by V. Collado, 
@@ -416,7 +418,7 @@ def CVaRCC(
     ----------
     problem : BaseProblem
         Problem to solve, see problems.py for details.
-    pf0 : float
+    p : float
         Chance-constraint probability level (reliability), must be in (0,1) 
     eps_h : float, optional
         Residual tolerance, by default 1e-6
@@ -456,7 +458,7 @@ def CVaRCC(
         log.info("-"*50)
         log.info(f"Starting CVaRCC for problem: {problem.name.upper()}")
         log.info(f"Config: Unit-Slope: {unit_slope}, Active-Set: {AS}")
-        log.info(f"pf0={pf0}, eps_h={eps_h}, eps_k={eps_k}, max_iter={max_iter}")
+        log.info(f"p={p}, eps_h={eps_h}, eps_k={eps_k}, max_iter={max_iter}")
         log.info(f"Initial bracket: kappa_l={kappa_l}, kappa_u={kappa_u}")
         log.info(f"theta_min={theta_min}, warm_start={'Yes' if warm is not None else 'No'}")
         log.info("-"*50)
@@ -466,7 +468,7 @@ def CVaRCC(
         warm = problem.deterministic_avg()
         g0 = problem.eval_g(warm)
         sorted_scen = -np.sort(-g0)
-        idx_m = np.argmax(np.cumsum(np.ones_like(g0)) / len(g0) >= 1-pf0)
+        idx_m = np.argmax(np.cumsum(np.ones_like(g0)) / len(g0) >= 1-p)
         Omega = set(np.where(g0 >= sorted_scen[idx_m])[0])
     else:
         Omega = _all_indices(problem)
@@ -474,7 +476,7 @@ def CVaRCC(
     # Solve for lower bound
     x_kappa_l, H_l, obj_l, Omega_l, r_l, g_l, cvar_l, nvars_l, ncons_l = ActiveSetCG(
         problem = problem,
-        pf0 = pf0,
+        p = p,
         kappa = kappa_l,
         Omega = Omega,
         warm = warm,
@@ -487,7 +489,7 @@ def CVaRCC(
         kappa_u = 1.0
         x_kappa_u, H_u, obj_u, Omega_u, r_u, g_u, cvar_u, nvars_u, ncons_u = ActiveSetCG(
             problem = problem,
-            pf0 = pf0,
+            p = p,
             kappa = kappa_u,
             Omega = Omega_l,
             warm = warm,
@@ -500,7 +502,7 @@ def CVaRCC(
             kappa_u = 2 * kappa_u 
             x_kappa_u, H_u, obj_u, Omega_u, r_u, g_u, cvar_u, nvars_u, ncons_u = ActiveSetCG(
                 problem = problem,
-                pf0 = pf0,
+                p = p,
                 kappa = kappa_u,
                 Omega = Omega_l,
                 warm = warm,
@@ -510,7 +512,7 @@ def CVaRCC(
     else:
         x_kappa_u, H_u, obj_u, Omega_u, r_u, g_u, cvar_u, nvars_u, ncons_u = ActiveSetCG(
             problem = problem,
-            pf0 = pf0,
+            p = p,
             kappa = kappa_u,
             Omega = Omega_l,
             warm = warm,
@@ -581,7 +583,7 @@ def CVaRCC(
         Omega_trial = Omega_l.union(Omega_u) if AS else Omega
         x_kappa_trial, H_trial, obj_trial, Omega_trial, r_trial, g_trial, cvar_trial, nvars_trial, ncons_trial = ActiveSetCG(
             problem = problem,
-            pf0 = pf0,
+            p = p,
             kappa = kappa_trial,
             Omega = Omega_trial,
             warm = x_kappa_c,
@@ -625,7 +627,7 @@ def CVaRCC(
             # Solve Master
             x_kappa_trial, H_trial, obj_trial, Omega_trial, r_trial, g_trial, cvar_trial, nvars_trial, ncons_trial = ActiveSetCG(
                 problem = problem,
-                pf0 = pf0,
+                p = p,
                 kappa = kappa_trial,
                 Omega = Omega_trial,
                 warm = warm,
@@ -682,7 +684,7 @@ def CVaRCC(
 # Methodology 5: Sample Average Approximation
 # =============================================
 
-def methodology_5_saa(problem: BaseProblem, pf0: float) -> Dict[str, Any]:
+def methodology_5_saa(problem: BaseProblem, p: float) -> dict[str, Any]:
     """
     Solve the CVaR-CC problem using Sampling Average Approximation
 
@@ -690,7 +692,7 @@ def methodology_5_saa(problem: BaseProblem, pf0: float) -> Dict[str, Any]:
     ----------
     problem : BaseProblem
         Problem instance to solve
-    pf0 : float
+    p : float
         CVaR confidence level (e.g., 0.95)
 
     Returns
@@ -699,7 +701,7 @@ def methodology_5_saa(problem: BaseProblem, pf0: float) -> Dict[str, Any]:
         Report dictionary containing solution information, including 
         OptimalSol, ObjVal, VaR, CVaR, and iteration count.
     """
-    res = problem.saa_solve(alpha=pf0)
+    res = problem.saa_solve(alpha=p)
     out = {
         "fobj": res.get("fobj",""),
         "x1":   res.get("x1",""),
