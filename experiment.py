@@ -28,7 +28,7 @@ COMMON_HEADER = (
 @dataclass
 class ExperimentConfig:
     seeds: list[int]
-    pf_vals: list[float]
+    p_vals: list[float]
     ne_vals: list[int]
     csv_path: str = "RESULTS_ALLs.csv"
     logger: bool = False
@@ -141,7 +141,7 @@ class ExperimentRunner:
     def run(self, method: int):
         csv_path = pathlib.Path(self.cfg.csv_path)
         self._ensure_header(csv_path)
-        for pf in self.cfg.pf_vals:
+        for pf in self.cfg.p_vals:
             for sd in self.cfg.seeds:
                 for ne in self.cfg.ne_vals:
                     print(f"→ method={method}, problem={self.problem.name}, seed={sd}, p={pf}, ne={ne} …", end="", flush=True)
@@ -168,7 +168,7 @@ class ExperimentRunner:
                     }
 
                     with csv_path.open("a", newline="") as f:
-                        w = csv.dictWriter(f, fieldnames=COMMON_HEADER)
+                        w = csv.DictWriter(f, fieldnames=COMMON_HEADER)
                         w.writerow(row)
                     print("ok")
         print(f"\nAccumulated results in: {csv_path.resolve()}\n")
