@@ -1,0 +1,6 @@
+*.csv
+__pycache__/*
+logs/*
+*.png
+*.ipynb
+*.svg
