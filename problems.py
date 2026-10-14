@@ -242,9 +242,9 @@ class Problem2(BaseProblem):
 
         m.eta= Var(domain=Reals)
         m.v  = Var(m.S, domain=NonNegativeReals)
-        m.obj= Objective(expr=m.x1**2 + m.x2**2, sense=minimize)
+        m.obj= Objective(expr=m.x1 + m.x2**2, sense=minimize)
         m.viol=Constraint(m.S, rule=lambda mm, j:
-            mm.v[j] >= mm.x2 - self.lambda_1[j]*(mm.x1**2) - self.lambda_2[j] - mm.eta)
+            mm.v[j] >= mm.x2 - self.lambda_1[j]*mm.x1 - self.lambda_2[j] - mm.eta)
         m.cvar=Constraint(expr=m.eta + inv*pj*sum(m.v[j] for j in m.S) <= kappa)
         ipopt_solve(m)
         snapshot = {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
