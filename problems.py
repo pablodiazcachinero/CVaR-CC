@@ -184,9 +184,7 @@ class Problem1(BaseProblem):
         g_vals = lam1*x1_opt + (lam2+3.0)*x2_opt - 5.0
         z_vals = np.maximum(0.0, g_vals)
         cvar   = z_vals.mean()/(1-alpha)
-
         cc_prob = sum(1-m.yi[j].value for j in range(S)) / S
-        print(f"cc_prob using SAA binaries: {cc_prob}")
 
         lb = results.problem.lower_bound
         ub = results.problem.upper_bound
