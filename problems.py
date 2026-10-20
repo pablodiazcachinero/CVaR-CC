@@ -173,28 +173,35 @@ class Problem1(BaseProblem):
         m = ConcreteModel()
         m.x1  = Var()
         m.x2  = Var()
-        m.eta = Var()
         m.yi  = Var(range(S), domain=Binary)
         m.obj = Objective(expr=-(m.x1 + m.x2), sense=minimize)
         m.cons = Constraint(range(S), rule=lambda mm,j:
-            lam1[j]*mm.x1 + (lam2[j]+3)*mm.x2 - 5 - mm.eta <= bigM*(1 - mm.yi[j]))
-        m.prob = Constraint(expr=sum(m.yi[j] for j in range(S))/S >= alpha)
-        m.etanonpos = Constraint(expr=m.eta <= 0)
-        gurobi_solve(m)
+            lam1[j]*mm.x1 + (lam2[j]+3)*mm.x2 - 5 <= bigM*mm.yi[j])
+        m.prob = Constraint(expr=sum(m.yi[j] for j in range(S))/S <= (1-alpha))
+        results = gurobi_solve(m)
         x1_opt = float(value(m.x1)); x2_opt = float(value(m.x2))
-        eta_opt = float(value(m.eta))
         fobj   = float(value(m.obj))
         g_vals = lam1*x1_opt + (lam2+3.0)*x2_opt - 5.0
-        z_vals = np.maximum(0.0, g_vals - eta_opt)
-        cvar   = eta_opt + z_vals.mean()/(1-alpha)
+        z_vals = np.maximum(0.0, g_vals)
+        cvar   = z_vals.mean()/(1-alpha)
 
-        cc_prob = sum(1 for j in range(S) if m.yi[j].value >= 0.5) / S
+        cc_prob = sum(1-m.yi[j].value for j in range(S)) / S
+        print(f"cc_prob using SAA binaries: {cc_prob}")
 
-        return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": eta_opt, "CVaR": cvar, 
+        lb = results.problem.lower_bound
+        ub = results.problem.upper_bound
+        if (lb is not None and ub is not None
+                and np.isfinite(lb) and np.isfinite(ub) and ub != 0):
+            mip_gap = abs(ub - lb) / abs(ub)
+        else:
+            mip_gap = float("nan")
+
+        return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": None, "CVaR": cvar, 
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
                 "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
                 "CC_prob": cc_prob,
-                "H": np.quantile(g_vals, alpha, method="inverted_cdf")}
+                "H": np.quantile(g_vals, alpha, method="inverted_cdf"),
+                "Status": str(results.solver.termination_condition), "MIPGap": mip_gap, "ObjBound": lb}
 
 
 # ==========================
