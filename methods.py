@@ -715,6 +715,9 @@ def methodology_5_saa(problem: BaseProblem, p: float) -> dict[str, Any]:
         "CC_prob": res.get("CC_prob", ""),
         "kappa": res.get("kappa", ""),
         "VaR":  res.get("VaR",""),
+        "Status": res.get("Status", ""),
+        "MIPGap": res.get("MIPGap", ""),
+        "ObjBound": res.get("ObjBound", ""),
     }
     return out
 
