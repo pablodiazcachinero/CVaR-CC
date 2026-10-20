@@ -194,6 +194,11 @@ class Problem1(BaseProblem):
         else:
             mip_gap = float("nan")
 
+        # Save x* to pickle file for analysis use
+        with open(f"pickle/prob1_saa_solution_{S}_{alpha}.pkl", "wb") as f:
+            import pickle
+            pickle.dump({"x1": x1_opt, "x2": x2_opt}, f)
+
         return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": None, "CVaR": cvar, 
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
                 "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
@@ -239,17 +244,17 @@ class Problem2(BaseProblem):
         m.S = O
 
         if warm is None:
-            m.x1 = Var(bounds=(0.0, 5))
+            m.x1 = Var(bounds=(-5, 5))
             m.x2 = Var(bounds=(-5, 5))
         else:
-            m.x1 = Var(bounds=(0.0, 5), initialize=float(warm.get("x1", 1.0)))
+            m.x1 = Var(bounds=(-5, 5), initialize=float(warm.get("x1", 1.0)))
             m.x2 = Var(bounds=(-5, 5),  initialize=float(warm.get("x2", 0.0)))
 
         m.eta= Var(domain=Reals)
         m.v  = Var(m.S, domain=NonNegativeReals)
         m.obj= Objective(expr=m.x1 + m.x2**2, sense=minimize)
         m.viol=Constraint(m.S, rule=lambda mm, j:
-            mm.v[j] >= mm.x2 - self.lambda_1[j]*mm.x1 - self.lambda_2[j] - mm.eta)
+            mm.v[j] >= mm.x2 - self.lambda_1[j]*(mm.x1**2) - self.lambda_2[j] - mm.eta)
         m.cvar=Constraint(expr=m.eta + inv*pj*sum(m.v[j] for j in m.S) <= kappa)
         ipopt_solve(m)
         snapshot = {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
@@ -268,10 +273,10 @@ class Problem2(BaseProblem):
         lam1, lam2 = self.lambda_1, self.lambda_2
         bigM = 20.0
         m = ConcreteModel()
-        m.x1  = Var(bounds=(0.0, 5))
+        m.x1  = Var(bounds=(-5, 5))
         m.x2  = Var(bounds=(-5, 5))
         m.yi  = Var(range(ne), domain=Binary)
-        m.obj = Objective(expr=m.x1**2 + m.x2**2, sense=minimize)
+        m.obj = Objective(expr=m.x1 + m.x2**2, sense=minimize)
         m.cons = Constraint(range(ne), rule=lambda mm,j:
             mm.x2 - lam1[j]*(mm.x1**2) - lam2[j] <= bigM*mm.yi[j])
         m.prob = Constraint(expr=sum(m.yi[j] for j in range(ne))/ne <= (1-alpha))
@@ -291,6 +296,11 @@ class Problem2(BaseProblem):
             mip_gap = abs(ub - lb) / abs(ub)
         else:
             mip_gap = float("nan")
+
+        # Save x* to pickle file for analysis use
+        with open(f"pickle/prob2_saa_solution_{ne}_{alpha}.pkl", "wb") as f:
+            import pickle
+            pickle.dump({"x1": x1_opt, "x2": x2_opt}, f)
 
         return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": None, "CVaR": cvar, 
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
@@ -377,7 +387,7 @@ class Problem3(BaseProblem):
         m.gA  = Constraint(range(S), rule=lambda mm,j: mm.g[j] >= 7.0 - w1[j]*mm.x1 - mm.x2)
         m.gB  = Constraint(range(S), rule=lambda mm,j: mm.g[j] >= 4.0 - w2[j]*mm.x1 - mm.x2)
         m.gM  = Constraint(range(S), rule=lambda mm,j: mm.g[j] <= bigM*mm.y[j])
-        m.prob = Constraint(expr=sum(m.y[j] for j in range(S))/S >= (1-alpha))
+        m.prob = Constraint(expr=sum(m.y[j] for j in range(S))/S <= (1-alpha))
         results = gurobi_solve(m)
         x1_opt = float(value(m.x1))
         x2_opt = float(value(m.x2))
@@ -385,7 +395,7 @@ class Problem3(BaseProblem):
         g_vals = np.maximum(7.0 - w1*x1_opt - x2_opt, 4.0 - w2*x1_opt - x2_opt)
         z_vals = np.maximum(g_vals, 0.0)
         cvar   = z_vals.mean()/(1-alpha)
-        cc_prob = sum(1-m.yi[j].value for j in range(S)) / S
+        cc_prob = sum(1-m.y[j].value for j in range(S)) / S
 
         lb = results.problem.lower_bound
         ub = results.problem.upper_bound
@@ -394,6 +404,11 @@ class Problem3(BaseProblem):
             mip_gap = abs(ub - lb) / abs(ub)
         else:
             mip_gap = float("nan")
+
+        # Save x* to pickle file for analysis use
+        with open(f"pickle/prob3_saa_solution_{S}_{alpha}.pkl", "wb") as f:
+            import pickle
+            pickle.dump({"x1": x1_opt, "x2": x2_opt}, f)
 
         return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": None, "CVaR": cvar, 
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
@@ -569,7 +584,7 @@ class Problem4(BaseProblem):
         m.x3cap = Constraint(m.Tset, rule=lambda mm, t: mm.x3[t] <= self.m3)
 
         m.gMinusEta  = Constraint(m.Sset, rule=lambda mm, j: mm.g[j] <= bigM*mm.y[j])
-        m.prob       = Constraint(expr=sum(m.y[j] for j in m.Sset) >= alpha*S)
+        m.prob       = Constraint(expr=sum(m.y[j] for j in m.Sset)/S <= (1-alpha))
 
         results = gurobi_solve(m)
 
@@ -580,7 +595,7 @@ class Problem4(BaseProblem):
 
         g_vals   = self.compute_scenario_violations(x1_sol, x2_sol, x3_sol)
         cvar_opt = np.mean(np.maximum(0.0, g_vals)) / (1.0 - alpha)
-        cc_prob = sum(1-m.yi[j].value for j in range(S)) / S
+        cc_prob = sum(1-m.y[j].value for j in m.Sset) / S
 
         lb = results.problem.lower_bound
         ub = results.problem.upper_bound
@@ -589,6 +604,11 @@ class Problem4(BaseProblem):
             mip_gap = abs(ub - lb) / abs(ub)
         else:
             mip_gap = float("nan")
+
+        # Save x* to pickle file for analysis use
+        with open(f"pickle/prob4_saa_solution_{S}_{alpha}.pkl", "wb") as f:
+            import pickle
+            pickle.dump({"x1": x1_sol, "x2": x2_sol, "x3": x3_sol}, f)
 
         return {"fobj": fobj, "VaR": None, "CVaR": cvar_opt, 
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
