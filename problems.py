@@ -221,14 +221,14 @@ class Problem2(BaseProblem):
         self.lambda_2 = np.random.normal(-2.0, 0.10, ne)
 
     def g_eval(self, x1: float, x2: float) -> np.ndarray:
-        return x2 - self.lambda_1*(x1**2) - 4.0*x1 - self.lambda_2
+        return x2 - self.lambda_1*(x1**2) - 2.0*x1 - self.lambda_2
 
     def deterministic_avg(self) -> dict[str, Any]:
         m = ConcreteModel()
         m.x1 = Var(bounds=(-5,5))
         m.x2 = Var(bounds=(-5,5))
         m.obj= Objective(expr=m.x1**2 + m.x2**2, sense=minimize)
-        m.con= Constraint(expr=m.x2 - float(self.lambda_1.mean())*(m.x1**2) - 4.0*m.x1 - float(self.lambda_2.mean()) <= 0)
+        m.con= Constraint(expr=m.x2 - float(self.lambda_1.mean())*(m.x1**2) - m.x1 - float(self.lambda_2.mean()) <= 0)
         gurobi_solve(m)
         return {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
 
@@ -255,7 +255,7 @@ class Problem2(BaseProblem):
         m.v  = Var(m.S, domain=NonNegativeReals)
         m.obj= Objective(expr=m.x1**2 + m.x2**2, sense=minimize)
         m.viol=Constraint(m.S, rule=lambda mm, j:
-            mm.v[j] >= mm.x2 - self.lambda_1[j]*(mm.x1**2) - 4.0*mm.x1 - self.lambda_2[j] - mm.eta)
+            mm.v[j] >= mm.x2 - self.lambda_1[j]*(mm.x1**2) - mm.x1 - self.lambda_2[j] - mm.eta)
         m.cvar=Constraint(expr=m.eta + inv*pj*sum(m.v[j] for j in m.S) <= kappa)
         gurobi_solve(m)
         snapshot = {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
@@ -279,13 +279,13 @@ class Problem2(BaseProblem):
         m.yi  = Var(range(ne), domain=Binary)
         m.obj = Objective(expr= m.x1**2 + m.x2**2, sense=minimize)
         m.cons = Constraint(range(ne), rule=lambda mm,j:
-            mm.x2 - lam1[j]*(mm.x1**2) - 4.0*mm.x1 -lam2[j] <= bigM*mm.yi[j])
+            mm.x2 - lam1[j]*(mm.x1**2) - mm.x1 -lam2[j] <= bigM*mm.yi[j])
         m.prob = Constraint(expr=sum(m.yi[j] for j in range(ne))/ne <= (1-alpha))
         results = gurobi_solve(m)
         x1_opt = float(value(m.x1))
         x2_opt = float(value(m.x2))
         fobj   = float(value(m.obj))
-        g_vals = x2_opt - lam1*(x1_opt**2) - 4.0 * x1_opt - lam2
+        g_vals = x2_opt - lam1*(x1_opt**2) - x1_opt - lam2
         z_vals = np.maximum(0.0, g_vals)
         cvar   = z_vals.mean()/(1-alpha)
         cc_prob = sum(1-m.yi[j].value for j in range(ne)) / ne
