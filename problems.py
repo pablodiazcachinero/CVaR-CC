@@ -221,7 +221,7 @@ class Problem2(BaseProblem):
         self.lambda_2 = np.random.normal(-2.0, 0.10, ne)
 
     def g_eval(self, x1: float, x2: float) -> np.ndarray:
-        return x2 - self.lambda_1*(x1**2) - 2.0*x1 - self.lambda_2
+        return x2 - self.lambda_1*(x1**2) - x1 - self.lambda_2
 
     def deterministic_avg(self) -> dict[str, Any]:
         m = ConcreteModel()
