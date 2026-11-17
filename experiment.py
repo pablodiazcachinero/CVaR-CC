@@ -22,7 +22,7 @@ from problems import BaseProblem, Problem1, Problem2, Problem3, Problem4
 COMMON_HEADER = (
     "method","problem","seed","p","ne",
     "fobj","x1","x2","H","CVaR","slope","iters","time_s",
-    "nvars","ncons","CC_prob","kappa","VaR"
+    "nvars","ncons","CC_prob","kappa","VaR","Status","MIPGap","ObjBound"
 )
 
 @dataclass
@@ -165,6 +165,9 @@ class ExperimentRunner:
                         "CC_prob": rec.get("CC_prob",""),
                         "kappa": rec.get("kappa",""),
                         "VaR": rec.get("VaR",""),
+                        "Status": rec.get("Status", ""),
+                        "MIPGap": rec.get("MIPGap", ""),
+                        "ObjBound": rec.get("ObjBound", ""),
                     }
 
                     with csv_path.open("a", newline="") as f:

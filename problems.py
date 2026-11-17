@@ -173,28 +173,38 @@ class Problem1(BaseProblem):
         m = ConcreteModel()
         m.x1  = Var()
         m.x2  = Var()
-        m.eta = Var()
         m.yi  = Var(range(S), domain=Binary)
         m.obj = Objective(expr=-(m.x1 + m.x2), sense=minimize)
         m.cons = Constraint(range(S), rule=lambda mm,j:
-            lam1[j]*mm.x1 + (lam2[j]+3)*mm.x2 - 5 - mm.eta <= bigM*(1 - mm.yi[j]))
-        m.prob = Constraint(expr=sum(m.yi[j] for j in range(S))/S >= alpha)
-        m.etanonpos = Constraint(expr=m.eta <= 0)
-        gurobi_solve(m)
+            lam1[j]*mm.x1 + (lam2[j]+3)*mm.x2 - 5 <= bigM*mm.yi[j])
+        m.prob = Constraint(expr=sum(m.yi[j] for j in range(S))/S <= (1-alpha))
+        results = gurobi_solve(m)
         x1_opt = float(value(m.x1)); x2_opt = float(value(m.x2))
-        eta_opt = float(value(m.eta))
         fobj   = float(value(m.obj))
         g_vals = lam1*x1_opt + (lam2+3.0)*x2_opt - 5.0
-        z_vals = np.maximum(0.0, g_vals - eta_opt)
-        cvar   = eta_opt + z_vals.mean()/(1-alpha)
+        z_vals = np.maximum(0.0, g_vals)
+        cvar   = z_vals.mean()/(1-alpha)
+        cc_prob = sum(1-m.yi[j].value for j in range(S)) / S
 
-        cc_prob = sum(1 for j in range(S) if m.yi[j].value >= 0.5) / S
+        lb = results.problem.lower_bound
+        ub = results.problem.upper_bound
+        if (lb is not None and ub is not None
+                and np.isfinite(lb) and np.isfinite(ub) and ub != 0):
+            mip_gap = abs(ub - lb) / abs(ub)
+        else:
+            mip_gap = float("nan")
 
-        return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": eta_opt, "CVaR": cvar, 
+        # Save x* to pickle file for analysis use
+        with open(f"pickle/prob1_saa_solution_{S}_{alpha}.pkl", "wb") as f:
+            import pickle
+            pickle.dump({"x1": x1_opt, "x2": x2_opt}, f)
+
+        return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": None, "CVaR": cvar, 
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
                 "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
                 "CC_prob": cc_prob,
-                "H": np.quantile(g_vals, alpha, method="inverted_cdf")}
+                "H": np.quantile(g_vals, alpha, method="inverted_cdf"),
+                "Status": str(results.solver.termination_condition), "MIPGap": mip_gap, "ObjBound": lb}
 
 
 # ==========================
@@ -211,15 +221,15 @@ class Problem2(BaseProblem):
         self.lambda_2 = np.random.normal(-2.0, 0.10, ne)
 
     def g_eval(self, x1: float, x2: float) -> np.ndarray:
-        return x2 - self.lambda_1*(x1**2) - self.lambda_2
+        return x2 - self.lambda_1*(x1**2) - x1 - self.lambda_2
 
     def deterministic_avg(self) -> dict[str, Any]:
         m = ConcreteModel()
-        m.x1 = Var(bounds=(0.0, 5))
-        m.x2 = Var(bounds=(-5, 5))
+        m.x1 = Var(bounds=(-5,5))
+        m.x2 = Var(bounds=(-5,5))
         m.obj= Objective(expr=m.x1**2 + m.x2**2, sense=minimize)
-        m.con= Constraint(expr=m.x2 - float(self.lambda_1.mean())*(m.x1**2) - float(self.lambda_2.mean()) <= 0)
-        ipopt_solve(m)
+        m.con= Constraint(expr=m.x2 - float(self.lambda_1.mean())*(m.x1**2) - m.x1 - float(self.lambda_2.mean()) <= 0)
+        gurobi_solve(m)
         return {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
 
     def SolveMaster(self, Omega, kappa, alpha, warm):
@@ -234,19 +244,20 @@ class Problem2(BaseProblem):
         m.S = O
 
         if warm is None:
-            m.x1 = Var(bounds=(0.0, 5))
+            m.x1 = Var(bounds=(-5, 5))
             m.x2 = Var(bounds=(-5, 5))
         else:
-            m.x1 = Var(bounds=(0.0, 5), initialize=float(warm.get("x1", 1.0)))
-            m.x2 = Var(bounds=(-5, 5),  initialize=float(warm.get("x2", 0.0)))
+            m.x1 = Var(bounds=(-5, 5), initialize=float(warm.get("x1", 1.0)))
+            m.x2 = Var(bounds=(-5, 5), initialize=float(warm.get("x2", 0.0)))
+
 
         m.eta= Var(domain=Reals)
         m.v  = Var(m.S, domain=NonNegativeReals)
         m.obj= Objective(expr=m.x1**2 + m.x2**2, sense=minimize)
         m.viol=Constraint(m.S, rule=lambda mm, j:
-            mm.v[j] >= mm.x2 - self.lambda_1[j]*(mm.x1**2) - self.lambda_2[j] - mm.eta)
+            mm.v[j] >= mm.x2 - self.lambda_1[j]*(mm.x1**2) - mm.x1 - self.lambda_2[j] - mm.eta)
         m.cvar=Constraint(expr=m.eta + inv*pj*sum(m.v[j] for j in m.S) <= kappa)
-        ipopt_solve(m)
+        gurobi_solve(m)
         snapshot = {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
         gvals = self.g_eval(snapshot["x1"], snapshot["x2"])
         return snapshot, float(value(m.eta)), float(value(m.obj)), gvals, sum(1 for _ in m.component_data_objects(pyo.Var, active=True)), sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))
@@ -263,30 +274,41 @@ class Problem2(BaseProblem):
         lam1, lam2 = self.lambda_1, self.lambda_2
         bigM = 20.0
         m = ConcreteModel()
-        m.x1  = Var(bounds=(0.0, 5))
+        m.x1  = Var(bounds=(-5, 5))
         m.x2  = Var(bounds=(-5, 5))
-        m.eta = Var()
         m.yi  = Var(range(ne), domain=Binary)
-        m.obj = Objective(expr=m.x1**2 + m.x2**2, sense=minimize)
+        m.obj = Objective(expr= m.x1**2 + m.x2**2, sense=minimize)
         m.cons = Constraint(range(ne), rule=lambda mm,j:
-            mm.x2 - lam1[j]*(mm.x1**2) - lam2[j] - mm.eta <= bigM*(1 - mm.yi[j]))
-        m.prob = Constraint(expr=sum(m.yi[j] for j in range(ne))/ne >= alpha)
-        m.etanonpos = Constraint(expr=m.eta <= 0)
-        gurobi_solve(m)
+            mm.x2 - lam1[j]*(mm.x1**2) - mm.x1 -lam2[j] <= bigM*mm.yi[j])
+        m.prob = Constraint(expr=sum(m.yi[j] for j in range(ne))/ne <= (1-alpha))
+        results = gurobi_solve(m)
         x1_opt = float(value(m.x1))
         x2_opt = float(value(m.x2))
-        eta_opt = float(value(m.eta))
         fobj   = float(value(m.obj))
-        g_vals = x2_opt - lam1*(x1_opt**2) - lam2
-        z_vals = np.maximum(0.0, g_vals - eta_opt)
-        cvar   = eta_opt + z_vals.mean()/(1-alpha)
-        cc_prob = sum(1 for j in range(ne) if m.yi[j].value >= 0.5) / ne
+        g_vals = x2_opt - lam1*(x1_opt**2) - x1_opt - lam2
+        z_vals = np.maximum(0.0, g_vals)
+        cvar   = z_vals.mean()/(1-alpha)
+        cc_prob = sum(1-m.yi[j].value for j in range(ne)) / ne
 
-        return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": eta_opt, "CVaR": cvar, 
+        lb = results.problem.lower_bound
+        ub = results.problem.upper_bound
+        if (lb is not None and ub is not None
+                and np.isfinite(lb) and np.isfinite(ub) and ub != 0):
+            mip_gap = abs(ub - lb) / abs(ub)
+        else:
+            mip_gap = float("nan")
+
+        # Save x* to pickle file for analysis use
+        with open(f"pickle/prob2_saa_solution_{ne}_{alpha}.pkl", "wb") as f:
+            import pickle
+            pickle.dump({"x1": x1_opt, "x2": x2_opt}, f)
+
+        return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": None, "CVaR": cvar, 
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
                 "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
                 "CC_prob": cc_prob, 
-                "H": np.quantile(g_vals, alpha, method="inverted_cdf")}
+                "H": np.quantile(g_vals, alpha, method="inverted_cdf"),
+                "Status": str(results.solver.termination_condition), "MIPGap": mip_gap, "ObjBound": lb}
 
 
 # ==========================
@@ -360,29 +382,41 @@ class Problem3(BaseProblem):
         m = ConcreteModel()
         m.x1  = Var(domain=NonNegativeReals)
         m.x2  = Var(domain=NonNegativeReals)
-        m.eta = Var()
         m.g   = Var(range(S))
         m.y   = Var(range(S), domain=Binary)
         m.obj = Objective(expr=m.x1 + m.x2, sense=minimize)
         m.gA  = Constraint(range(S), rule=lambda mm,j: mm.g[j] >= 7.0 - w1[j]*mm.x1 - mm.x2)
         m.gB  = Constraint(range(S), rule=lambda mm,j: mm.g[j] >= 4.0 - w2[j]*mm.x1 - mm.x2)
-        m.gM  = Constraint(range(S), rule=lambda mm,j: mm.g[j] - mm.eta <= bigM*(1 - mm.y[j]))
-        m.eta_nonpos = Constraint(expr=m.eta <= 0)
-        m.prob = Constraint(expr=sum(m.y[j] for j in range(S)) >= alpha*S)
-        gurobi_solve(m)
+        m.gM  = Constraint(range(S), rule=lambda mm,j: mm.g[j] <= bigM*mm.y[j])
+        m.prob = Constraint(expr=sum(m.y[j] for j in range(S))/S <= (1-alpha))
+        results = gurobi_solve(m)
         x1_opt = float(value(m.x1))
         x2_opt = float(value(m.x2))
-        eta_opt = float(value(m.eta))
         fobj   = float(value(m.obj))
         g_vals = np.maximum(7.0 - w1*x1_opt - x2_opt, 4.0 - w2*x1_opt - x2_opt)
-        z_vals = np.maximum(g_vals - eta_opt, 0.0)
-        cvar   = eta_opt + z_vals.mean()/(1-alpha)
-        cc_prob = sum(1 for j in range(S) if m.y[j].value >= 0.5) / S
-        return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": eta_opt, "CVaR": cvar, 
+        z_vals = np.maximum(g_vals, 0.0)
+        cvar   = z_vals.mean()/(1-alpha)
+        cc_prob = sum(1-m.y[j].value for j in range(S)) / S
+
+        lb = results.problem.lower_bound
+        ub = results.problem.upper_bound
+        if (lb is not None and ub is not None
+                and np.isfinite(lb) and np.isfinite(ub) and ub != 0):
+            mip_gap = abs(ub - lb) / abs(ub)
+        else:
+            mip_gap = float("nan")
+
+        # Save x* to pickle file for analysis use
+        with open(f"pickle/prob3_saa_solution_{S}_{alpha}.pkl", "wb") as f:
+            import pickle
+            pickle.dump({"x1": x1_opt, "x2": x2_opt}, f)
+
+        return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": None, "CVaR": cvar, 
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
                 "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
                 "CC_prob": cc_prob, 
-                "H": np.quantile(g_vals, alpha, method="inverted_cdf")}
+                "H": np.quantile(g_vals, alpha, method="inverted_cdf"),
+                "Status": str(results.solver.termination_condition), "MIPGap": mip_gap, "ObjBound": lb}
 
 
 # ==========================
@@ -528,7 +562,6 @@ class Problem4(BaseProblem):
         m.x1  = Var(m.Tset, domain=NonNegativeReals)
         m.x2  = Var(m.Tset, domain=NonNegativeReals)
         m.x3  = Var(m.Tset, domain=NonNegativeReals)
-        m.eta = Var()
         m.g   = Var(m.Sset, domain=NonNegativeReals)
         m.y   = Var(m.Sset, domain=Binary)
 
@@ -551,27 +584,39 @@ class Problem4(BaseProblem):
         m.x2cap = Constraint(m.Tset, rule=lambda mm, t: mm.x2[t] <= self.m2)
         m.x3cap = Constraint(m.Tset, rule=lambda mm, t: mm.x3[t] <= self.m3)
 
-        m.gMinusEta  = Constraint(m.Sset, rule=lambda mm, j: mm.g[j] - mm.eta <= bigM*(1 - mm.y[j]))
-        m.eta_nonpos = Constraint(expr=m.eta <= 0)
-        m.prob       = Constraint(expr=sum(m.y[j] for j in m.Sset) >= alpha*S)
+        m.gMinusEta  = Constraint(m.Sset, rule=lambda mm, j: mm.g[j] <= bigM*mm.y[j])
+        m.prob       = Constraint(expr=sum(m.y[j] for j in m.Sset)/S <= (1-alpha))
 
-        gurobi_solve(m)
+        results = gurobi_solve(m)
 
         fobj    = float(value(m.obj))
-        eta_opt = float(value(m.eta))
         x1_sol  = np.array([float(value(m.x1[t])) for t in m.Tset])
         x2_sol  = np.array([float(value(m.x2[t])) for t in m.Tset])
         x3_sol  = np.array([float(value(m.x3[t])) for t in m.Tset])
 
         g_vals   = self.compute_scenario_violations(x1_sol, x2_sol, x3_sol)
-        cvar_opt = eta_opt + np.mean(np.maximum(0.0, g_vals - eta_opt)) / (1.0 - alpha)
-        cc_prob = sum(1 for j in range(S) if m.y[j].value >= 0.5) / S
+        cvar_opt = np.mean(np.maximum(0.0, g_vals)) / (1.0 - alpha)
+        cc_prob = sum(1-m.y[j].value for j in m.Sset) / S
 
-        return {"fobj": fobj, "VaR": eta_opt, "CVaR": cvar_opt, 
+        lb = results.problem.lower_bound
+        ub = results.problem.upper_bound
+        if (lb is not None and ub is not None
+                and np.isfinite(lb) and np.isfinite(ub) and ub != 0):
+            mip_gap = abs(ub - lb) / abs(ub)
+        else:
+            mip_gap = float("nan")
+
+        # Save x* to pickle file for analysis use
+        with open(f"pickle/prob4_saa_solution_{S}_{alpha}.pkl", "wb") as f:
+            import pickle
+            pickle.dump({"x1": x1_sol, "x2": x2_sol, "x3": x3_sol}, f)
+
+        return {"fobj": fobj, "VaR": None, "CVaR": cvar_opt, 
                 "nvars": sum(1 for _ in m.component_data_objects(Var, active=True)),
                 "ncons": sum(1 for _ in m.component_data_objects(Constraint, active=True)),
                 "CC_prob": cc_prob, 
-                "H": np.quantile(g_vals, alpha, method="inverted_cdf")}
+                "H": np.quantile(g_vals, alpha, method="inverted_cdf"),
+                "Status": str(results.solver.termination_condition), "MIPGap": mip_gap, "ObjBound": lb}
 
 
 # ==========================
