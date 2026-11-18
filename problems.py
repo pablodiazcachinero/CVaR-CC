@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, Optional
 
 import numpy as np
 import pyomo.environ as pyo
@@ -205,6 +205,63 @@ class Problem1(BaseProblem):
                 "CC_prob": cc_prob,
                 "H": np.quantile(g_vals, alpha, method="inverted_cdf"),
                 "Status": str(results.solver.termination_condition), "MIPGap": mip_gap, "ObjBound": lb}
+
+    def SolveMasterBootstrap(self, Omega, kappa, alpha, warm, bootstrap_samples, pj_b):
+        S = self.ne
+        inv = 1.0/(1.0 - alpha)
+        pj = 1.0/S 
+
+        Omega_set = set(Omega)
+        is_full = (len(Omega_set) == S and Omega_set == set(range(S)))
+        O = range(S) if is_full else sorted(Omega_set)
+        B = range(len(bootstrap_samples))
+
+        m = ConcreteModel()
+        m.S = O
+        m.B = B
+
+        # pj_b = [np.bincount(bootstrap_samples[b], minlength=S)/S for b in B]
+
+        if warm is None:
+            m.x1 = Var(bounds=(-10, 10))
+            m.x2 = Var(bounds=(-10, 10))
+        else:
+            m.x1 = Var(bounds=(-10, 10), initialize=float(warm.get("x1", 0.0)))
+            m.x2 = Var(bounds=(-10, 10), initialize=float(warm.get("x2", 0.0)))
+
+        m.eta= Var(m.B, domain=Reals)
+        m.v  = Var(m.B, m.S, domain=NonNegativeReals)
+        m.obj= Objective(expr=-(m.x1 + m.x2), sense=minimize)
+
+        m.viol = Constraint(m.B, m.S, rule=lambda mm, b, j:
+            mm.v[b, j] >= self.lambda_1[j]*mm.x1 + (self.lambda_2[j]+3)*mm.x2 - 5 - mm.eta[b])
+        
+        def cvar_rule(mm, b):
+            return mm.eta[b] + inv*sum(pj_b[b][j]*mm.v[b, j] for j in mm.S) <= kappa
+        m.cvar = Constraint(m.B, rule=cvar_rule)
+        # m.cvar = Constraint(expr=m.eta + inv*pj*sum(m.v[j] for j in m.S) <= kappa)
+
+        # m.pis = Var(m.B, m.S, domain=Reals, bounds=(0, 1))
+        # def dual_cvar_rule(mm, b):
+        #     return inv * sum(mm.pis[b, j]*(self.lambda_1[j]*mm.x1 + (self.lambda_2[j]+3)*mm.x2 - 5) for j in mm.S) <= kappa
+        # m.dual_cvar = Constraint(m.B, rule=dual_cvar_rule)
+        # def dual_pis_rule(mm, b):
+        #     return sum(mm.pis[b, j] for j in mm.S) == 1 - alpha
+        # m.dual_pis = Constraint(m.B, rule=dual_pis_rule)
+        # def dual_pis_upper_bounds(mm, b, j):
+        #     return mm.pis[b, j] <= pj_b[b][j]
+        # m.dual_pis_bounds = Constraint(m.B, m.S, rule=dual_pis_upper_bounds)
+
+        gurobi_solve(m)
+        snapshot = {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
+        gvec = self.g_eval(snapshot["x1"], snapshot["x2"])
+
+        cvars = [value(m.eta[b]) + inv*sum(pj_b[b][j]*value(m.v[b, j]) for j in m.S) for b in m.B]
+        arg_max_cvar = np.argmax(cvars) # Muestra boostrap que domina el CVaR
+        max_cvar = cvars[arg_max_cvar]
+        # max_cvar = kappa
+
+        return snapshot, float(value(m.obj)), gvec, max_cvar, arg_max_cvar, sum(1 for _ in m.component_data_objects(pyo.Var, active=True)), sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))
 
 
 # ==========================
