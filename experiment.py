@@ -8,7 +8,8 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from methods import CVaRCC, methodology_5_saa
+from methods_dro import CVaRCC, methodology_5_saa, DRO_CVaRCC, DRO_CVaRCC2, DRO_CVaRCC3, WassDRO_CVaRCC
+from methods_dro_b2 import DRO_CVaRCC_B2
 from problems import BaseProblem, Problem1, Problem2, Problem3, Problem4
 
 # ==========================
@@ -39,6 +40,10 @@ class ExperimentConfig:
     eps_k: float = 1e-6
     theta_min: float = 1e-3
     max_iter: int = 100
+    B_max: int = 1000
+    # For Wasserstein DRO method
+    epsilon: float = 0.0
+    norm: float = 2.0
 
 
 
@@ -132,8 +137,72 @@ class ExperimentRunner:
             )
         elif method == 5: 
             out = methodology_5_saa(self.problem, p)
+        elif method == 6:
+            out = DRO_CVaRCC(
+                problem=self.problem,
+                p=p,
+                eps_h=self.cfg.eps_h,
+                eps_k=self.cfg.eps_k,
+                kappa_l=self.cfg.kappa_l,
+                kappa_u=self.cfg.kappa_u,
+                unit_slope=True,
+                AS=True,
+                theta_min=self.cfg.theta_min,
+                max_iter=self.cfg.max_iter,
+                logger=self.cfg.logger,
+                B_max = self.cfg.B_max,
+                C_max = 10
+            )
+        elif method == 7:
+            out = DRO_CVaRCC_B2(
+                problem=self.problem,
+                p=p,
+                eps_h=self.cfg.eps_h,
+                eps_k=self.cfg.eps_k,
+                kappa_l=self.cfg.kappa_l,
+                kappa_u=self.cfg.kappa_u,
+                unit_slope=True,
+                AS=True,
+                theta_min=self.cfg.theta_min,
+                max_iter=self.cfg.max_iter,
+                logger=self.cfg.logger,
+                B_max = self.cfg.B_max,
+                C_max = 10
+            )
+        elif method == 8:
+            out = DRO_CVaRCC3(
+                problem=self.problem,
+                p=p,
+                eps_h=self.cfg.eps_h,
+                eps_k=self.cfg.eps_k,
+                kappa_l=self.cfg.kappa_l,
+                kappa_u=self.cfg.kappa_u,
+                unit_slope=True,
+                AS=True,
+                theta_min=self.cfg.theta_min,
+                max_iter=self.cfg.max_iter,
+                logger=self.cfg.logger,
+                B_max = self.cfg.B_max,
+                C_max = 10
+            )
+        elif method == 9:
+            out = WassDRO_CVaRCC(
+                problem=self.problem,
+                p=p,
+                eps_h=self.cfg.eps_h,
+                eps_k=self.cfg.eps_k,
+                kappa_l=self.cfg.kappa_l,
+                kappa_u=self.cfg.kappa_u,
+                unit_slope=True,
+                AS=False,
+                theta_min=self.cfg.theta_min,
+                max_iter=self.cfg.max_iter,
+                logger=self.cfg.logger,
+                epsilon=self.cfg.epsilon,
+                norm=self.cfg.norm                
+            )
         else:
-            raise ValueError("Unknown method. Use 1, 2, 3, 4 or 5.")
+            raise ValueError("Unknown method. Use 1, 2, 3, 4, 5 or 6.")
 
         out["time_s"] = time.perf_counter() - t0
         return out
