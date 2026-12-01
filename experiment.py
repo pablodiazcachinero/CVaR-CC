@@ -152,7 +152,7 @@ class ExperimentRunner:
                 logger=self.cfg.logger,
                 B_max = self.cfg.B_max,
                 C_max = 10,
-                all_samples = (method == 8)
+                all_samples = (method == 7)
             )
         elif method == 8:
             out = WassDRO_CVaRCC(
