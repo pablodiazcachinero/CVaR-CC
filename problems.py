@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Iterable
 from typing import Any, Optional
 
@@ -18,6 +19,7 @@ from pyomo.environ import (
     NonNegativeReals,
     Objective,
     Reals,
+    Suffix,
     Var,
     minimize,
     value,
@@ -91,6 +93,14 @@ class BaseProblem:
         """
         raise NotImplementedError
     
+    def SolveMasterBootstrap(self, Omega: Iterable[int] | list[Iterable[int]], kappa: float, alpha: float,
+            warm: dict[str, Any] | None, bootstrap_samples: list[np.ndarray] | None = None,
+            pj_b: list[np.ndarray] | None = None) -> tuple[dict[str, Any], float, float, np.ndarray]:
+            """
+            Solve the restricted master problem with subset of scenarios Ω and Bootstrap samples.
+            """
+            raise NotImplementedError
+    
 
 # ===============================================================
 # Definition of the four benchmark problems used in the paper.
@@ -128,7 +138,7 @@ class Problem1(BaseProblem):
         gurobi_solve(m)
         return {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
 
-    def SolveMaster(self, Omega, kappa, alpha, warm):
+    def SolveMaster(self, Omega, kappa, alpha, warm, epsilon=0.0, D=None):
         S = self.ne
         inv = 1.0/(1.0 - alpha)
         pj = 1.0/S
@@ -150,13 +160,38 @@ class Problem1(BaseProblem):
         m.eta= Var(domain=Reals)
         m.v  = Var(m.S, domain=NonNegativeReals)
         m.obj= Objective(expr=-(m.x1 + m.x2), sense=minimize)
+
+        # Wasserstein DRO Problem
+        if epsilon > 0:
+            m.z = Var(m.S, domain=NonNegativeReals)
+            m.lamb = Var(domain=NonNegativeReals)
+        
         m.viol = Constraint(m.S, rule=lambda mm, j:
             mm.v[j] >= self.lambda_1[j]*mm.x1 + (self.lambda_2[j]+3)*mm.x2 - 5 - mm.eta)
-        m.cvar = Constraint(expr=m.eta + inv*pj*sum(m.v[j] for j in m.S) <= kappa)
+        if epsilon > 0:
+            m.wass_var = Constraint(
+                m.S, m.S, rule = lambda mm, r, s:
+                mm.z[r] >= mm.v[s]-mm.lamb*D[r, s]
+            )
+            m.cvar = Constraint(expr=m.eta + inv*(m.lamb*epsilon + pj*sum(m.z[r] for r in m.S)) <= kappa)
+        else:
+            m.cvar = Constraint(expr=m.eta + inv*pj*sum(m.v[j] for j in m.S) <= kappa)
         gurobi_solve(m)
         snapshot = {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
         gvec = self.g_eval(snapshot["x1"], snapshot["x2"])
         return snapshot, float(value(m.eta)), float(value(m.obj)), gvec, sum(1 for _ in m.component_data_objects(pyo.Var, active=True)), sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))
+
+    def compute_distances(self, norm: float = 2) -> np.ndarray:
+        """
+        Pairwise distance matrix between scenarios of certain norm.
+        """
+        P = np.column_stack((self.lambda_1, self.lambda_2))   # (S, 2)
+        if P.ndim == 1:
+            P = P[:, None]              # (n,) -> (n, 1)
+        diff = np.abs(P[:, None, :] - P[None, :, :])   # (n, n, d)
+        if np.isinf(norm):
+            return diff.max(axis=-1)
+        return (diff ** norm).sum(axis=-1) ** (1 / norm)
 
     def eval_g(self, snapshot: dict[str, Any]) -> np.ndarray:
         return self.g_eval(snapshot["x1"], snapshot["x2"])
@@ -207,20 +242,35 @@ class Problem1(BaseProblem):
                 "Status": str(results.solver.termination_condition), "MIPGap": mip_gap, "ObjBound": lb}
 
     def SolveMasterBootstrap(self, Omega, kappa, alpha, warm, bootstrap_samples, pj_b):
+        """
+        Restricted master with bootstrap samples.
+
+        Omega : set or list of sets
+            - set: the same scenario set for every bootstrap sample.
+            - list of sets: Omega[b] is the scenario set of bootstrap_samples[b]
+              (same length and order as bootstrap_samples / pj_b).
+        Only the scenarios with positive weight pj_b[b][j] > 0 enter the model: when
+        pj_b[b][j] = 0, v[b, j] does not appear in the CVaR constraint of sample b.
+        """
         S = self.ne
         inv = 1.0/(1.0 - alpha)
-        pj = 1.0/S 
-
-        Omega_set = set(Omega)
-        is_full = (len(Omega_set) == S and Omega_set == set(range(S)))
-        O = range(S) if is_full else sorted(Omega_set)
         B = range(len(bootstrap_samples))
 
-        m = ConcreteModel()
-        m.S = O
-        m.B = B
+        # Omega: one set shared by every sample, or a list with one set per sample
+        if isinstance(Omega, (set, frozenset, range)):
+            list_Omega = [set(Omega) for _ in B]
+        else:
+            list_Omega = [set(o) for o in Omega]
+            if len(list_Omega) != len(B):
+                raise ValueError(f"Omega has {len(list_Omega)} sets but there are {len(B)} bootstrap samples")
 
-        # pj_b = [np.bincount(bootstrap_samples[b], minlength=S)/S for b in B]
+        # Scenarios of each sample with positive weight, and the pairs (b, j) of the model
+        Omega_b = {b: sorted(j for j in list_Omega[b] if pj_b[b][j] > 0) for b in B}
+        pairs = [(b, j) for b in B for j in Omega_b[b]]
+
+        m = ConcreteModel()
+        m.B = pyo.Set(initialize=list(B))
+        m.BS = pyo.Set(dimen=2, initialize=pairs)     # pairs (b, j) with j in Omega_b
 
         if warm is None:
             m.x1 = Var(bounds=(-10, 10))
@@ -230,14 +280,14 @@ class Problem1(BaseProblem):
             m.x2 = Var(bounds=(-10, 10), initialize=float(warm.get("x2", 0.0)))
 
         m.eta= Var(m.B, domain=Reals)
-        m.v  = Var(m.B, m.S, domain=NonNegativeReals)
+        m.v  = Var(m.BS, domain=NonNegativeReals)
         m.obj= Objective(expr=-(m.x1 + m.x2), sense=minimize)
 
-        m.viol = Constraint(m.B, m.S, rule=lambda mm, b, j:
+        m.viol = Constraint(m.BS, rule=lambda mm, b, j:
             mm.v[b, j] >= self.lambda_1[j]*mm.x1 + (self.lambda_2[j]+3)*mm.x2 - 5 - mm.eta[b])
-        
+
         def cvar_rule(mm, b):
-            return mm.eta[b] + inv*sum(pj_b[b][j]*mm.v[b, j] for j in mm.S) <= kappa
+            return mm.eta[b] + inv*sum(pj_b[b][j]*mm.v[b, j] for j in Omega_b[b]) <= kappa
         m.cvar = Constraint(m.B, rule=cvar_rule)
         # m.cvar = Constraint(expr=m.eta + inv*pj*sum(m.v[j] for j in m.S) <= kappa)
 
@@ -251,13 +301,16 @@ class Problem1(BaseProblem):
         # def dual_pis_upper_bounds(mm, b, j):
         #     return mm.pis[b, j] <= pj_b[b][j]
         # m.dual_pis_bounds = Constraint(m.B, m.S, rule=dual_pis_upper_bounds)
+        m.dual = Suffix(direction=Suffix.IMPORT)
 
         gurobi_solve(m)
         snapshot = {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
         gvec = self.g_eval(snapshot["x1"], snapshot["x2"])
 
-        cvars = [value(m.eta[b]) + inv*sum(pj_b[b][j]*value(m.v[b, j]) for j in m.S) for b in m.B]
+        cvars = [value(m.eta[b]) + inv*sum(pj_b[b][j]*value(m.v[b, j]) for j in Omega_b[b]) for b in m.B]
         arg_max_cvar = np.argmax(cvars) # Muestra boostrap que domina el CVaR
+        duales_activos = [b for b in m.B if abs(m.dual[m.cvar[b]]) > 1e-5]
+        print(f"CVaR Dominante en base a duales {duales_activos}", file=sys.stderr)
         max_cvar = cvars[arg_max_cvar]
         # max_cvar = kappa
 
