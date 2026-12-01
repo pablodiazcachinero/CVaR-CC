@@ -136,12 +136,8 @@ class ExperimentRunner:
             )
         elif method == 5: 
             out = methodology_5_saa(self.problem, p)
-        elif method == 6:
-            # The old iterative DRO (CVaR-only stopping rule) was removed from methods_dro.py
-            # (see commit 208b0e0). Use 7 (active bootstrap samples) or 8 (all samples).
-            raise ValueError("Method 6 (old iterative DRO_CVaRCC) was removed. Use method 7 or 8.")
-        elif method in (7, 8):
-            # 7: active bootstrap samples (iterative), 8: all bootstrap samples at once
+        elif method in (6, 7):
+            # 6: active bootstrap samples (iterative), 7: all bootstrap samples at once
             out = DRO_CVaRCC(
                 problem=self.problem,
                 p=p,
@@ -158,7 +154,7 @@ class ExperimentRunner:
                 C_max = 10,
                 all_samples = (method == 8)
             )
-        elif method == 9:
+        elif method == 8:
             out = WassDRO_CVaRCC(
                 problem=self.problem,
                 p=p,
