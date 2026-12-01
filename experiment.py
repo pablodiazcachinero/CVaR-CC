@@ -8,8 +8,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from methods_dro import CVaRCC, methodology_5_saa, DRO_CVaRCC, DRO_CVaRCC2, DRO_CVaRCC3, WassDRO_CVaRCC
-from methods_dro_b2 import DRO_CVaRCC_B2
+from methods_dro import CVaRCC, methodology_5_saa, DRO_CVaRCC, WassDRO_CVaRCC
 from problems import BaseProblem, Problem1, Problem2, Problem3, Problem4
 
 # ==========================
@@ -138,6 +137,11 @@ class ExperimentRunner:
         elif method == 5: 
             out = methodology_5_saa(self.problem, p)
         elif method == 6:
+            # The old iterative DRO (CVaR-only stopping rule) was removed from methods_dro.py
+            # (see commit 208b0e0). Use 7 (active bootstrap samples) or 8 (all samples).
+            raise ValueError("Method 6 (old iterative DRO_CVaRCC) was removed. Use method 7 or 8.")
+        elif method in (7, 8):
+            # 7: active bootstrap samples (iterative), 8: all bootstrap samples at once
             out = DRO_CVaRCC(
                 problem=self.problem,
                 p=p,
@@ -151,39 +155,8 @@ class ExperimentRunner:
                 max_iter=self.cfg.max_iter,
                 logger=self.cfg.logger,
                 B_max = self.cfg.B_max,
-                C_max = 10
-            )
-        elif method == 7:
-            out = DRO_CVaRCC_B2(
-                problem=self.problem,
-                p=p,
-                eps_h=self.cfg.eps_h,
-                eps_k=self.cfg.eps_k,
-                kappa_l=self.cfg.kappa_l,
-                kappa_u=self.cfg.kappa_u,
-                unit_slope=True,
-                AS=True,
-                theta_min=self.cfg.theta_min,
-                max_iter=self.cfg.max_iter,
-                logger=self.cfg.logger,
-                B_max = self.cfg.B_max,
-                C_max = 10
-            )
-        elif method == 8:
-            out = DRO_CVaRCC3(
-                problem=self.problem,
-                p=p,
-                eps_h=self.cfg.eps_h,
-                eps_k=self.cfg.eps_k,
-                kappa_l=self.cfg.kappa_l,
-                kappa_u=self.cfg.kappa_u,
-                unit_slope=True,
-                AS=True,
-                theta_min=self.cfg.theta_min,
-                max_iter=self.cfg.max_iter,
-                logger=self.cfg.logger,
-                B_max = self.cfg.B_max,
-                C_max = 10
+                C_max = 10,
+                all_samples = (method == 8)
             )
         elif method == 9:
             out = WassDRO_CVaRCC(
@@ -202,7 +175,7 @@ class ExperimentRunner:
                 norm=self.cfg.norm                
             )
         else:
-            raise ValueError("Unknown method. Use 1, 2, 3, 4, 5 or 6.")
+            raise ValueError("Unknown method. Use 1, 2, 3, 4, 5, 7, 8 or 9.")
 
         out["time_s"] = time.perf_counter() - t0
         return out
