@@ -925,6 +925,11 @@ def DRO_CVaRCC3(*args, **kwargs) -> dict[str, Any]:
     return DRO_CVaRCC(*args, **kwargs)
 
 
+####################
+# Auxiliar functions for DRO using Wasserstein distance
+####################
+
+
 def _phi(
         losses: np.ndarray, probs: np.ndarray,
         epsilon: float, D: np.ndarray,
@@ -954,11 +959,15 @@ def _phi(
     return min(base + moved, 1.0)
 
 def _compute_H(
-        problem, x: dict[str, Any], p: float,
+        problem: BaseProblem, x: dict[str, Any], p: float,
         epsilon: float, D: np.ndarray,
-        feasibility_only: bool = False):
-    ne = getattr(problem, "ne", None) or getattr(problem, "S", None)
-    losses = np.asarray(problem.eval_g(x), dtype=float).ravel()
+        feasibility_only: bool = False,
+        samples: np.ndarray | list | None = None) -> float:
+    if samples is None:
+        ne = getattr(problem, "ne", None) or getattr(problem, "S", None)
+    else:
+        ne = len(samples)
+    losses = np.asarray(problem.eval_g(x, samples), dtype=float).ravel()
     if losses.shape != (ne,):
         raise ValueError(f"losses shape mismatch: expected ({ne},), got {losses.shape}")
     probs = np.full(ne, 1.0 / ne)
@@ -986,13 +995,14 @@ def WassDRO_CVaRCC(
     kappa_l: float = 0.0,
     kappa_u: float | None = None,
     unit_slope: bool = True,
-    AS: bool = True,
+    AS: bool = False, # TODO: TODAVIA NO IMPLEMENTADO
     theta_min: float = 1e-3,
     max_iter: int = 50,
     warm: Any = None,
     logger: bool = True,
     epsilon: float = 0, # WASSERSTEIN DRO RADIUS
     norm: float = 2, # NORM FOR WASSERSTEIN DISTANCE
+    train_samples: np.ndarray | list | None = None, # Train samples in case we need to use for Cross-Validation
     boost_samples: list[np.ndarray] | None = None,
     boost_probs: list[np.ndarray] | None = None
 ) -> dict[str, Any]:
@@ -1054,7 +1064,7 @@ def WassDRO_CVaRCC(
     # Fix scenarios used (ALL)
     if AS:
         warm = problem.deterministic_avg()
-        g0 = problem.eval_g(warm)
+        g0 = problem.eval_g(warm, samples=train_samples)
         if boost_samples is not None:
             # Union of the weighted tails of every sample in S_in. With uniform-weight tails the
             # bootstrap mass of Omega can be < 1-p, which makes the restricted CVaR constraint
@@ -1065,10 +1075,13 @@ def WassDRO_CVaRCC(
             idx_m = np.argmax(np.cumsum(np.ones_like(g0)) / len(g0) >= 1-p)
             Omega = set(np.where(g0 >= sorted_scen[idx_m])[0])
     else:
-        Omega = _all_indices(problem)
+        if train_samples is None:
+            Omega = _all_indices(problem)
+        else:
+            Omega = range(len(train_samples))
 
     # Compute distances between 
-    D = problem.compute_distances(norm=norm)
+    D = problem.compute_distances(norm=norm, samples=train_samples)
     
     # Solve for lower bound
     x_kappa_l, eta_l, obj_l, g_l, nvars_l, ncons_l = problem.SolveMaster(
@@ -1078,13 +1091,15 @@ def WassDRO_CVaRCC(
         warm = warm,
         epsilon = epsilon,
         D = D,
+        samples = train_samples
     )
     H_l = _compute_H(
         problem=problem,
         x=x_kappa_l,
         p=p,
         epsilon = epsilon,
-        D = D
+        D = D,
+        samples = train_samples
     )
 
     # Solve for upper bound
@@ -1097,13 +1112,15 @@ def WassDRO_CVaRCC(
             warm = warm,
             epsilon = epsilon,
             D = D,
+            samples = train_samples
         )
         H_u = _compute_H(
             problem=problem,
             x=x_kappa_u,
             p=p,
             epsilon = epsilon,
-            D = D
+            D = D,
+            samples = train_samples
         )
         while H_u <= 0:
             if logger:
@@ -1116,13 +1133,15 @@ def WassDRO_CVaRCC(
                     warm = warm,
                     epsilon = epsilon,
                     D = D,
+                    samples = train_samples
                 )
             H_u = _compute_H(
                 problem=problem,
                 x=x_kappa_u,
                 p=p,
                 epsilon = epsilon,
-                D = D
+                D = D,
+                samples = train_samples
             )
     else:
         x_kappa_u, eta_u, obj_u, g_u, nvars_u, ncons_u = problem.SolveMaster(
@@ -1132,13 +1151,15 @@ def WassDRO_CVaRCC(
                 warm = warm,
                 epsilon = epsilon,
                 D = D,
+                samples = train_samples
             )
         H_u = _compute_H(
             problem=problem,
             x=x_kappa_u,
             p=p,
             epsilon = epsilon,
-            D = D
+            D = D,
+            samples = train_samples
         )
         
 
@@ -1165,13 +1186,15 @@ def WassDRO_CVaRCC(
                     warm = warm,
                     epsilon = epsilon,
                     D = D,
+                    samples = train_samples
                 )
             H_u = _compute_H(
                 problem=problem,
                 x=x_kappa_u,
                 p=p,
                 epsilon = epsilon,
-                D = D
+                D = D,
+                samples = train_samples
             )
 
     # Omega = Omega_u
@@ -1182,24 +1205,27 @@ def WassDRO_CVaRCC(
         log.info(f"    kappa_u={kappa_u:.7f}, H(kappa_u)={H_u:.7f}")
 
     print(H_l, H_u, file=sys.stderr)
-    if H_l > 0 or H_u <= 0:
-        raise ValueError(f"Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u). H_l = {H_l}, H_u = {H_u}")
-    
+    # H(kappa_l) <= eps_h instead of H(kappa_l) <= 0: when kappa* = 0, H(0) = +8.9e-16 is round-off
+    if H_l > eps_h or H_u <= 0:
+        raise ValueError(f"Bounds must satisfy H(kappa_l) <= eps_h and H(kappa_u) > 0. H_l = {H_l}, H_u = {H_u}")
+        
     # Update safe incumbent
     x_safe, kappa_safe, H_safe = x_kappa_l, kappa_l, H_l
     cvar_safe, g_safe, obj_safe = kappa_l, g_l, obj_l
+    nvars_safe, ncons_safe = nvars_l, ncons_l  # defined even if no trial is ever safe
 
     if abs(H_l) <= eps_h:
         cc_prob = np.mean(g_l <= 0)
         rep = problem.report(x_kappa_l, H_l, kappa_l, obj_l)
         rep.update({
             "CVaR": kappa_l, "slope": float('nan'),
-            "iters": 0, "nvars": nvars_l, "ncons": ncons_l, 
+            "iters": 0, "nvars": nvars_l, "ncons": ncons_l,
             "CC_prob": cc_prob, "H": H_l, "kappa": kappa_l
         })
         return rep
-    
+
     n = 0
+    slope = float('nan')  # defined even if the first iteration falls back to bisection
     # Use to warm-start
     x_kappa_c, kappa_c, H_C = x_kappa_l, kappa_l, H_l
     if unit_slope:
@@ -1243,13 +1269,15 @@ def WassDRO_CVaRCC(
             warm = warm,
             epsilon = epsilon,
             D = D,
+            samples = train_samples
         )
         H_trial = _compute_H(
             problem=problem,
             x=x_kappa_trial,
             p=p,
             epsilon = epsilon,
-            D = D
+            D = D,
+            samples = train_samples
         )
         
         if logger:
@@ -1293,13 +1321,15 @@ def WassDRO_CVaRCC(
                 warm = warm,
                 epsilon = epsilon,
                 D = D,
+                samples = train_samples
             )
             H_trial = _compute_H(
                 problem=problem,
                 x=x_kappa_trial,
                 p=p,
                 epsilon = epsilon,
-                D = D
+                D = D,
+                samples = train_samples
             )
             if logger:
                 log.info(f"Iter {n}: w_n: {kappa_u - kappa_l}, w_old: {w_old:.6f}")
@@ -1342,3 +1372,206 @@ def WassDRO_CVaRCC(
         "CC_prob": cc_prob, "H": H_safe, "kappa": kappa_safe
     })
     return rep
+
+
+def WassOptimalEpsilon(
+        problem: BaseProblem,
+        p: float,
+        wasseps_L: float = 0.0,
+        wasseps_U: float = 1.0,
+        norm: float = 2, # NORM FOR WASSERSTEIN DISTANCE
+        eps_h: float = 1e-6,
+        eps_k: float = 1e-6,
+        eps_eps: float = 1e-6, # Tolerance for epsilon bracket
+        kappa_l: float = 0.0,
+        kappa_u: float | None = None,
+        unit_slope: bool = True,
+        AS: bool = False, # TODO: TODAVIA NO IMPLEMENTADO
+        theta_min: float = 1e-3,
+        max_iter: int = 50,
+        warm: Any = None,
+        logger: bool = True,
+        B_max: int = 1000,
+        probabilities = None # In case the probabilities are not uniform
+    ):
+    """
+    This function is used to find the optimal epsilon for the Wasserstein DRO
+    problem. 
+
+    We consider a epsilon as optimal by checking the value of the quantile in the 
+    bootstrap samples, we impose that this quantile has to be negative but close to zero.
+
+    Suppose B bootstrap samples,
+    H_B = max(H_b(kappa)) for b in B, we want to find the epsilon such that H_B is negative but close to zero.
+
+    We use a bisection method to find the optimal epsilon, we start with a lower and upper bound for epsilon, 
+    and we check the value of H_B for the midpoint of the bounds. If H_B is negative but close to zero, 
+    we return the midpoint as the optimal epsilon. 
+    If H_B is positive, we update the lower bound to be the midpoint, 
+    if H_B is negative but not close to zero, we update the upper bound to be the midpoint.
+    """
+
+    ne = problem.ne if hasattr(problem, "ne") else problem.S if hasattr(problem, "S") else None
+    if ne is None:
+        raise ValueError("Problem does not have 'ne' or 'S' attribute set. Cannot generate bootstrap sample")
+    
+    all_idx_bootstrap_sample = []
+    all_idx_bootstrap_probs = []
+    
+    for B in range(B_max):
+        # Same samples as np.random.seed(B); np.random.choice(...), without changing the global seed
+        bootstrap_idx = np.random.RandomState(B).choice(ne, size=ne, replace=True, p=probabilities)
+        all_idx_bootstrap_sample.append(bootstrap_idx)
+        all_idx_bootstrap_probs.append(np.bincount(bootstrap_idx, minlength=ne)/ne)
+
+    WassDRO_CVaRCC_kwargs = {
+        "problem": problem,
+        "p": p,
+        "eps_h": eps_h,
+        "eps_k": eps_k,
+        "kappa_l": kappa_l,
+        "kappa_u": kappa_u,
+        "unit_slope": unit_slope,
+        "AS": AS,
+        "theta_min": theta_min,
+        "max_iter": max_iter,
+        "warm": warm,
+        "logger": logger,
+        "boost_samples": all_idx_bootstrap_sample,
+        "boost_probs": all_idx_bootstrap_probs
+    }
+
+    while wasseps_U - wasseps_L > eps_eps:
+        wasseps_mid = 0.5 * (wasseps_L + wasseps_U)
+        WassDRO_CVaRCC_kwargs["epsilon"] = wasseps_mid
+        rep = WassDRO_CVaRCC(**WassDRO_CVaRCC_kwargs)
+
+        x_kappa = {"x1": rep["x1"], "x2": rep["x2"]}
+        H_bs, _ = _weighted_var_cvar_all(
+            np.asarray(problem.eval_g(x_kappa)),
+            np.asarray(all_idx_bootstrap_probs),
+            p
+        )
+        H_B = H_bs.max()
+
+        print(f"Current epsilon: {wasseps_mid}, H_B: {H_B}, wasseps_L: {wasseps_L}, wasseps_U: {wasseps_U}", file=sys.stderr)
+        if H_B > 0:
+            wasseps_L = wasseps_mid
+        elif H_B < -eps_h:
+            wasseps_U = wasseps_mid
+        else:
+            return {
+                "optimal_epsilon": wasseps_mid,
+                "H_B": H_B,
+                "rep": rep
+            }
+
+
+def CV_WassEpsilon(
+        problem: BaseProblem,
+        p: float,
+        epsilons: list[float] | np.ndarray,
+        K: int = 5, # Number of replications for cross-validation with 2-folds
+        N_train: int = 100, # Number of training scenarios
+        N_test: int = 100, # Number of validation scenarios
+        cv_quantile: float = 0.90, # Quantile for cross-validation results
+        seed: int = 0, # Seed to generate the N_train + N_test scenarios
+
+        norm: float = 2, # NORM FOR WASSERSTEIN DISTANCE
+        eps_h: float = 1e-6,
+        eps_k: float = 1e-6,
+        eps_eps: float = 1e-6, # Tolerance for epsilon bracket
+        kappa_l: float = 0.0,
+        kappa_u: float | None = None,
+        unit_slope: bool = True,
+        AS: bool = False, # TODO: TODAVIA NO IMPLEMENTADO
+        theta_min: float = 1e-3,
+        max_iter: int = 50,
+        warm: Any = None,
+        logger: bool = True,
+        B_max: int = 1000,
+        probabilities = None # In case the probabilities are not uniform
+    ):
+
+    problem.sample_random(seed=seed, ne=N_train + N_test)
+
+
+    oos_array = np.zeros((len(epsilons), K))
+
+    all_results = {}
+    # Iteraciones del cross-validation con 2-folds
+    for k in range(K):
+        # Split the samples into training and validation sets
+        train_samples = np.random.RandomState(k).choice(N_train + N_test, size=N_train, replace=False)
+        test_samples = np.setdiff1d(np.arange(N_train + N_test), train_samples)
+
+        for idx_eps, epsilon in enumerate(epsilons):
+
+            # Update args in WassDRO_CVaRCC
+            WassDRO_CVaRCC_kwargs = {
+                "problem": problem,
+                "p": p,
+                "eps_h": eps_h,
+                "eps_k": eps_k,
+                "kappa_l": kappa_l,
+                "kappa_u": kappa_u,
+                "unit_slope": unit_slope,
+                "AS": AS,
+                "theta_min": theta_min,
+                "max_iter": max_iter,
+                "warm": warm,
+                "logger": logger,
+                "norm": norm,
+                "boost_samples": None,
+                "boost_probs": None
+            }
+            # Run WassDRO_CVaRCC with the current epsilon and train sample
+            res_wass_eps = WassDRO_CVaRCC(**WassDRO_CVaRCC_kwargs, epsilon=epsilon, train_samples=train_samples)
+            x_opt_wass_eps = {"x1": res_wass_eps["x1"], "x2": res_wass_eps["x2"]}
+
+            all_results[(epsilon, k)] = res_wass_eps
+            # Evaluate the oos performance of the solution on the test sample
+            oos_array[idx_eps, k] = np.mean(problem.eval_g(x_opt_wass_eps, test_samples) <= 0) # Compute the empirical chance-constraint satisfaction probability on the test set
+
+
+    # Paper (Ji & Lejeune 2021, Sec. 6.3): cv_quantile-percentile of the VIOLATION <= 1-p.
+    # oos_array stores SATISFACTION (1 - violation), so this is the (1-cv_quantile)-quantile >= p.
+    quantiles = np.quantile(oos_array, 1 - cv_quantile, axis=1) # shape (len(epsilons),)
+
+    # Smallest epsilon whose quantile oos satisfies the chance constraint
+    quant_lt_p = np.where(quantiles >= p)[0]
+    if len(quant_lt_p) == 0:
+        raise ValueError("No epsilon found that satisfies the chance constraint in cross-validation.")
+    idx_optimal_eps = np.argmin(np.asarray(epsilons)[quant_lt_p])
+
+    optimal_epsilon = epsilons[quant_lt_p[idx_optimal_eps]]
+
+    # Run WassDRO_CVaRCC with the optimal epsilon and all samples to get the final solution
+    WassDRO_CVaRCC_kwargs = {
+        "problem": problem,
+        "p": p,
+        "eps_h": eps_h,
+        "eps_k": eps_k,
+        "kappa_l": kappa_l,
+        "kappa_u": kappa_u,
+        "unit_slope": unit_slope,
+        "AS": AS,
+        "theta_min": theta_min,
+        "max_iter": max_iter,
+        "warm": warm,
+        "logger": logger,
+        "norm": norm,
+        "boost_samples": None,
+        "boost_probs": None
+    }
+    optimal_results =WassDRO_CVaRCC(**WassDRO_CVaRCC_kwargs, epsilon=optimal_epsilon, train_samples=None)
+
+    return {
+        "opt_epsilon": optimal_epsilon, 
+        "optimal_results": optimal_results,
+        "optimal_quantile": quantiles[quant_lt_p[idx_optimal_eps]], 
+        "quantiles": quantiles,
+        "oos_array": oos_array, # (len(epsilons), K) test satisfaction probability per run
+        "all_results": all_results
+        }
+    

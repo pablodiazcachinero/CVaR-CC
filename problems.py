@@ -126,22 +126,35 @@ class Problem1(BaseProblem):
         self.lambda_1 = np.random.normal( 1.0, 0.20, ne)
         self.lambda_2 = np.random.normal(-2.0, 0.10, ne)
 
-    def g_eval(self, x1: float, x2: float) -> np.ndarray:
-        return self.lambda_1*x1 + (self.lambda_2+3.0)*x2 - 5.0
+    def g_eval(self, x1: float, x2: float, sample: np.ndarray | list | None = None) -> np.ndarray:
+        if sample is None:
+            return self.lambda_1*x1 + (self.lambda_2+3.0)*x2 - 5.0
+        else:
+            return self.lambda_1[sample]*x1 + (self.lambda_2[sample]+3.0)*x2 - 5.0
 
-    def deterministic_avg(self) -> dict[str, Any]:
+    def deterministic_avg(self, sample: np.ndarray | list | None = None) -> dict[str, Any]:
         m = ConcreteModel()
         m.x1 = Var(bounds=(-10, 10))
         m.x2 = Var(bounds=(-10, 10))
         m.obj = Objective(expr=-(m.x1 + m.x2), sense=minimize)
-        m.con = Constraint(expr=self.lambda_1.mean()*m.x1 + (self.lambda_2.mean() + 3)*m.x2 - 5 <= 0)
+        if sample is None:
+            m.con = Constraint(expr=self.lambda_1.mean()*m.x1 + (self.lambda_2.mean() + 3)*m.x2 - 5 <= 0)
+        else: 
+            m.con = Constraint(expr=self.lambda_1[sample].mean()*m.x1 + (self.lambda_2[sample].mean() + 3)*m.x2 - 5 <= 0)
         gurobi_solve(m)
         return {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
 
-    def SolveMaster(self, Omega, kappa, alpha, warm, epsilon=0.0, D=None):
-        S = self.ne
+    def SolveMaster(self, Omega, kappa, alpha, warm, epsilon=0.0, D=None, samples=None):
+        if samples is None:
+            S = self.ne
+            pj = 1.0/S
+            lam1, lam2 = self.lambda_1, self.lambda_2
+        else:
+            S = len(samples)
+            pj = 1.0/S
+            # Local index j in range(S) -> scenario samples[j] (same order as D)
+            lam1, lam2 = self.lambda_1[samples], self.lambda_2[samples]
         inv = 1.0/(1.0 - alpha)
-        pj = 1.0/S
 
         Omega_set = set(Omega)
         is_full = (len(Omega_set) == S and Omega_set == set(range(S)))
@@ -167,7 +180,7 @@ class Problem1(BaseProblem):
             m.lamb = Var(domain=NonNegativeReals)
         
         m.viol = Constraint(m.S, rule=lambda mm, j:
-            mm.v[j] >= self.lambda_1[j]*mm.x1 + (self.lambda_2[j]+3)*mm.x2 - 5 - mm.eta)
+            mm.v[j] >= lam1[j]*mm.x1 + (lam2[j]+3)*mm.x2 - 5 - mm.eta)
         if epsilon > 0:
             m.wass_var = Constraint(
                 m.S, m.S, rule = lambda mm, r, s:
@@ -178,14 +191,17 @@ class Problem1(BaseProblem):
             m.cvar = Constraint(expr=m.eta + inv*pj*sum(m.v[j] for j in m.S) <= kappa)
         gurobi_solve(m)
         snapshot = {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
-        gvec = self.g_eval(snapshot["x1"], snapshot["x2"])
+        gvec = self.g_eval(snapshot["x1"], snapshot["x2"], samples)
         return snapshot, float(value(m.eta)), float(value(m.obj)), gvec, sum(1 for _ in m.component_data_objects(pyo.Var, active=True)), sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))
 
-    def compute_distances(self, norm: float = 2) -> np.ndarray:
+    def compute_distances(self, norm: float = 2, samples=None) -> np.ndarray:
         """
         Pairwise distance matrix between scenarios of certain norm.
         """
-        P = np.column_stack((self.lambda_1, self.lambda_2))   # (S, 2)
+        if samples is None:
+            P = np.column_stack((self.lambda_1, self.lambda_2))   # (S, 2) 
+        else:
+            P = np.column_stack((self.lambda_1[samples], self.lambda_2[samples]))   # (n_samples, 2) 
         if P.ndim == 1:
             P = P[:, None]              # (n,) -> (n, 1)
         diff = np.abs(P[:, None, :] - P[None, :, :])   # (n, n, d)
@@ -193,8 +209,8 @@ class Problem1(BaseProblem):
             return diff.max(axis=-1)
         return (diff ** norm).sum(axis=-1) ** (1 / norm)
 
-    def eval_g(self, snapshot: dict[str, Any]) -> np.ndarray:
-        return self.g_eval(snapshot["x1"], snapshot["x2"])
+    def eval_g(self, snapshot: dict[str, Any], sample: np.ndarray | list | None = None) -> np.ndarray:
+        return self.g_eval(snapshot["x1"], snapshot["x2"], sample)
 
     def report(self, snapshot: dict[str, Any], eta: float, cvar: float, obj: float) -> dict[str, Any]:
         return {"fobj": -(snapshot["x1"] + snapshot["x2"]),
@@ -248,7 +264,7 @@ class Problem1(BaseProblem):
         Omega : set or list of sets
             - set: the same scenario set for every bootstrap sample.
             - list of sets: Omega[b] is the scenario set of bootstrap_samples[b]
-              (same length and order as bootstrap_samples / pj_b).
+                (same length and order as bootstrap_samples / pj_b).
         Only the scenarios with positive weight pj_b[b][j] > 0 enter the model: when
         pj_b[b][j] = 0, v[b, j] does not appear in the CVaR constraint of sample b.
         """
