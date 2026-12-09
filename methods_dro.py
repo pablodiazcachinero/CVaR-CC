@@ -274,6 +274,119 @@ def ActiveSetCG(
     return warm, H_r, obj_r, Omega, r, g_r, cvar_r, nvars_r, ncons_r
 
 
+def WassActiveSetCG(
+    problem: BaseProblem,
+    p: float,
+    kappa: float,
+    Omega: Iterable[int],
+    D: np.ndarray,
+    epsilon: float,
+    warm: Any = None,
+    max_iter: int = 100,
+    log: Any = None,
+    samples: np.ndarray | list | None = None,
+    probs: np.ndarray | None = None,
+    cvar_tol: float = 1e-6
+) -> tuple[dict[str, Any], float, float, set[int], int, np.ndarray, float, int, int]:
+    """
+    Inner loop of the active set for the Wasserstein DRO subproblem (P_kappa^W)
+
+    For a fixed kappa it solves the reduced problem (P_{kappa,Omega}^W): excesses u_s
+    only for s in Omega, links z_r >= u_s - lambda*d_rs for EVERY origin r and s in Omega, and
+    the original weights p_r (without renormalisation). It is a relaxation of (P_kappa^W), so:
+        - if the full worst-case CVaR at x_Omega is <= kappa, x_Omega is optimal for (P_kappa^W);
+        - otherwise the worst-case tail T^W(x_Omega) has a scenario out of Omega: add it and repeat.
+    The oracle (worst-case CVaR and T^W) is the 1-D search, see _wass_worst_cvar.
+
+    Parameters
+    ----------
+    problem : BaseProblem
+        Problem to solve. SolveMaster must accept epsilon, D and samples (Wasserstein master).
+    p : float
+        Chance-constraint probability level, must be in (0,1)
+    kappa : float
+        Budget of the worst-case CVaR constraint
+    Omega : Iterable[int]
+        Initial active set (local indices 0..S-1, same order as D). Its nominal mass must
+        exceed 1-p, otherwise the reduced CVaR constraint is vacuous (see _wass_initial_Omega).
+    D : np.ndarray
+        (S, S) distance matrix between the scenarios
+    epsilon : float
+        Radius of the Wasserstein ball
+    warm : Any, optional
+        Warm-start, by default None
+    max_iter : int, optional
+        Maximum number of active-set iterations, by default 100
+    log : Any, optional
+        log, by default None
+    samples : array-like, optional
+        Scenarios used (e.g. training sample in cross-validation), by default all
+    probs : np.ndarray, optional
+        Nominal weights p_r, by default uniform 1/S
+    cvar_tol : float, optional
+        Tolerance of the test q^W(x_Omega) <= kappa, by default 1e-6
+
+    Returns
+    -------
+    warm : Dict[str, Any]
+        Solution x_Omega of the last reduced problem
+    eta : float
+        VaR level eta of the last reduced problem
+    obj : float
+        Objective function value
+    Omega : set[int]
+        Final active set
+    r : int
+        Number of active-set iterations (reduced problems solved)
+    g : np.ndarray
+        Losses of ALL the scenarios at the solution
+    cvar : float
+        Worst-case CVaR q^W_p(x) of the solution over the full ball
+    nvars, ncons : int
+        Number of variables / constraints of the last reduced problem
+    """
+    S = D.shape[0]
+    Omega = {int(s) for s in Omega}
+    warm = dict(warm) if warm is not None else None
+
+    r = 0
+    while r < max_iter:
+        r += 1
+        # Reduced problem over Omega -> x_Omega
+        warm, eta_r, obj_r, g_r, nvars_r, ncons_r = problem.SolveMaster(
+            Omega, kappa, p, warm=warm, epsilon=epsilon, D=D, samples=samples)
+        g_r = np.asarray(g_r, dtype=float).ravel()
+
+        # Oracle over ALL the scenarios: worst-case CVaR and worst-case tail T^W(x_Omega)
+        cvar_r, lam_r, tail_r = _wass_worst_cvar(g_r, p, epsilon, D, probs)
+        new_scen = tail_r - Omega
+        if log is not None:
+            log.info(
+                f"WassAS-Iter {r}: |Omega| = {len(Omega)} of {S}, worst-case CVaR = {cvar_r:.8f}, "
+                f"kappa = {kappa}, lambda* = {lam_r:.6g}, |T^W| = {len(tail_r)}, new = {len(new_scen)}."
+            )
+
+        # Full constraint satisfied (or Omega already full): x_Omega is optimal for (P_kappa^W)
+        if cvar_r <= kappa + cvar_tol or len(Omega) == S:
+            return warm, eta_r, obj_r, Omega, r, g_r, cvar_r, nvars_r, ncons_r
+
+        if not new_scen:
+            # Impossible in exact arithmetic: T^W in Omega => reduced = full worst-case CVaR <= kappa
+            if log is not None:
+                log.info(f"         Numerical stagnation: T^W already in Omega, CVaR - kappa = {cvar_r - kappa:.3e}. Use all.")
+            break
+        # Update Omega if any new scenario is found in the worst-case tail T^W(x_Omega)
+        Omega |= new_scen
+
+    # Fallback: full problem
+    Omega = set(range(S))
+    warm, eta_r, obj_r, g_r, nvars_r, ncons_r = problem.SolveMaster(
+        Omega, kappa, p, warm=warm, epsilon=epsilon, D=D, samples=samples)
+    g_r = np.asarray(g_r, dtype=float).ravel()
+    cvar_r, _, _ = _wass_worst_cvar(g_r, p, epsilon, D, probs)
+    return warm, eta_r, obj_r, Omega, r, g_r, cvar_r, nvars_r, ncons_r
+
+
 # =========================
 # Auxiliar: ActiveSampleCG
 # =========================
@@ -987,6 +1100,164 @@ def _compute_H(
     return ts[lo]
 
 
+def _wass_worst_cvar(
+        losses: np.ndarray, p: float, epsilon: float, D: np.ndarray,
+        probs: np.ndarray | None = None,
+        tol: float = 1e-12, max_iter: int = 200) -> tuple[float, float, set[int]]:
+    """
+    Oracle of the active set (Section 7): worst-case CVaR over the fixed-support Wasserstein
+    ball and worst-case tail T^W, with a 1-D search instead of the LP (14):
+
+        q^W_p(x) = min_{lam >= 0} G(lam),  G(lam) = eps*lam/(1-p) + CVaR_p(v(lam))   (16)
+        v_r(lam) = max_s {L_s - lam*d_rs}                                            (15)
+
+    G is convex and piecewise linear, so it is minimised exactly with a 1-D cutting plane:
+    the supporting lines at the ends of a bracket [lo, hi] with G'(lo) < 0 < G'(hi) meet at a
+    point that is evaluated next (bisection if the bracket does not halve). The gap between the
+    best value and the minimum of the two lines certifies the result, and it closes in a few
+    evaluations once the point hits the kink lambda*.
+
+    Only the destinations C = {s : L_s >= VaR_p(L)} are needed. Every origin r of the CVaR tail
+    of v has v_r >= VaR_p(v) >= VaR_p(L) (v >= L, since staying is allowed), so its best
+    destination has L_s >= v_r >= VaR_p(L); the other origins do not change the CVaR. Each
+    evaluation of G costs O(S*|C|), with |C| ~ (1-p)*S, instead of O(S^2).
+
+    Parameters
+    ----------
+    losses : np.ndarray
+        Losses L_s(x) of ALL the scenarios
+    p : float
+        Probability level
+    epsilon : float
+        Radius of the Wasserstein ball (epsilon <= 0: nominal CVaR and tail)
+    D : np.ndarray
+        (S, S) distance matrix (zero diagonal)
+    probs : np.ndarray, optional
+        Nominal weights p_r, by default uniform 1/S
+
+    Returns
+    -------
+    cvar_w : float
+        Worst-case CVaR q^W_p(x)
+    lam : float
+        Optimal price lambda* of the transportation budget (inf if epsilon <= 0)
+    tail : set[int]
+        Worst-case tail T^W(x): best destinations s*(r) of the origins r in the CVaR tail of
+        v(lambda*). The optimal plan mixes the plans at both sides of the kink lambda*
+        (e.g. scenario 8.5 in Table 5), so ties are kept and the tails at lambda* -/+ delta
+        are merged: T^W contains the support of pi*.
+    """
+    L = np.asarray(losses, dtype=float).ravel()
+    S = L.size
+    w = np.full(S, 1.0 / S) if probs is None else np.asarray(probs, dtype=float).ravel()
+    a = 1.0 - p
+    tie = 1e-9 * (1.0 + float(np.abs(L).max()))
+
+    # Nominal case: no probability can be moved
+    if epsilon <= 0:
+        _, cvar = _weighted_var_cvar(L, w, p)
+        return cvar, np.inf, _weighted_tail(L, w, p)
+
+    # Candidate destinations (see docstring)
+    var_L = float(np.quantile(L, p, method="inverted_cdf", weights=w))
+    C = np.flatnonzero(L >= var_L - tie)
+    LC, DC = L[C], np.asarray(D, dtype=float)[:, C]
+    rows = np.arange(S)
+
+    def _upgrade(lam):
+        """M[r, c] = L_C[c] - lam*d_{r,C[c]}, upgraded losses v_r (staying included) and distance moved."""
+        M = LC[None, :] - lam * DC
+        j = M.argmax(axis=1)
+        v, dist = M[rows, j], DC[rows, j]
+        stay = L >= v
+        return M, np.where(stay, L, v), np.where(stay, 0.0, dist)
+
+    def _cvar_weights(v):
+        """Weights pi of the nominal CVaR of v (largest first, sum 1-p, pi <= w) and VaR of v."""
+        order = np.argsort(-v, kind="stable")
+        cw = np.cumsum(w[order])
+        k = min(int(np.searchsorted(cw, a - 1e-12)), S - 1)
+        pi = np.zeros(S)
+        pi[order[:k]] = w[order[:k]]
+        pi[order[k]] = a - (cw[k - 1] if k > 0 else 0.0)
+        return pi, v[order[k]]
+
+    def _G(lam):
+        """G(lam) and a subgradient (eps - sum_r pi_r d_{r,s*(r)}) / (1-p)."""
+        _, v, dist = _upgrade(lam)
+        pi, _ = _cvar_weights(v)
+        return (epsilon * lam + pi @ v) / a, (epsilon - pi @ dist) / a
+
+    def _tail(lam):
+        M, v, _ = _upgrade(lam)
+        pi, var_v = _cvar_weights(v)
+        R = np.flatnonzero((pi > 0) | (v >= var_v - tie))     # tail origins (VaR ties included)
+        _, c_idx = np.nonzero(M[R] >= v[R, None] - tie)       # all their best destinations (ties)
+        dest = set(C[c_idx].tolist())
+        dest.update(R[L[R] >= v[R] - tie].tolist())           # origins that (may) stay
+        return dest
+
+    # For lam > lam_max no origin moves (v = L) and G grows with slope eps/(1-p)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        lam_max = max(float(np.where(DC > 0, (LC[None, :] - L[:, None]) / DC, -np.inf).max()), 0.0)
+
+    lo = 0.0
+    G_lo, s_lo = _G(lo)
+    best_G, lam = G_lo, lo
+    if s_lo < 0:                                  # otherwise lambda* = 0: the budget is not binding
+        hi = 2.0 * lam_max if lam_max > 0 else 1.0
+        G_hi, s_hi = _G(hi)
+        while s_hi <= 0:                          # safeguard, not expected
+            hi *= 2.0
+            G_hi, s_hi = _G(hi)
+        if G_hi < best_G:
+            best_G, lam = G_hi, hi
+        bisect = False
+        for _ in range(max_iter):
+            lam_x = (G_hi - G_lo + s_lo * lo - s_hi * hi) / (s_lo - s_hi)   # supporting lines meet
+            lower = G_lo + s_lo * (lam_x - lo)                              # lower bound of min G
+            if best_G - lower <= tol * (1.0 + abs(best_G)) or hi - lo <= tol * (1.0 + hi):
+                break
+            if bisect or not lo < lam_x < hi:
+                lam_x = 0.5 * (lo + hi)
+            G_x, s_x = _G(lam_x)
+            if G_x < best_G:
+                best_G, lam = G_x, lam_x
+            width = hi - lo
+            if s_x > 0:
+                hi, G_hi, s_hi = lam_x, G_x, s_x
+            elif s_x < 0:
+                lo, G_lo, s_lo = lam_x, G_x, s_x
+            else:                                 # 0 is a subgradient: lam_x is optimal
+                break
+            bisect = hi - lo > 0.5 * width
+
+    delta = 1e-7 * (1.0 + lam)
+    tail = _tail(lam) | _tail(max(lam - delta, 0.0)) | _tail(lam + delta)
+    return float(best_G), float(lam), tail
+
+
+def _wass_initial_Omega(
+        losses: np.ndarray, p: float, epsilon: float, D: np.ndarray,
+        probs: np.ndarray | None = None) -> set[int]:
+    """
+    Initial active set (Section 7): Omega_0 = T^W(x_0), completed with the scenarios of largest
+    loss at x_0 until its nominal mass exceeds 1-p. Otherwise the CVaR tail of the reduced problem
+    could be filled with omitted scenarios (zero excess) and eta could decrease without limit.
+    """
+    L = np.asarray(losses, dtype=float).ravel()
+    w = np.full(L.size, 1.0 / L.size) if probs is None else np.asarray(probs, dtype=float).ravel()
+    _, _, Omega = _wass_worst_cvar(L, p, epsilon, D, w)
+    mass = float(w[list(Omega)].sum())
+    for s in np.argsort(-L, kind="stable"):
+        if mass > (1.0 - p) + 1e-9:
+            break
+        if int(s) not in Omega:
+            Omega.add(int(s))
+            mass += w[s]
+    return Omega
+
+
 def WassDRO_CVaRCC(
     problem: BaseProblem,
     p: float,
@@ -995,12 +1266,12 @@ def WassDRO_CVaRCC(
     kappa_l: float = 0.0,
     kappa_u: float | None = None,
     unit_slope: bool = True,
-    AS: bool = False, # TODO: TODAVIA NO IMPLEMENTADO
+    AS: bool = False, # Active set of Section 7 (WassActiveSetCG)
     theta_min: float = 1e-3,
     max_iter: int = 50,
     warm: Any = None,
     logger: bool = True,
-    epsilon: float = 0, # WASSERSTEIN DRO RADIUS
+    epsilon: float = 0.0, # WASSERSTEIN DRO RADIUS
     norm: float = 2, # NORM FOR WASSERSTEIN DISTANCE
     train_samples: np.ndarray | list | None = None, # Train samples in case we need to use for Cross-Validation
     boost_samples: list[np.ndarray] | None = None,
@@ -1029,7 +1300,9 @@ def WassDRO_CVaRCC(
     unit_slope : bool, optional
         Whether to apply Unit-Slope Acceleration, by default True
     AS : bool, optional
-        Wheter to apply Active-Set, by default True
+        Whether to solve each (P_kappa^W) with the active set of Section 7 (WassActiveSetCG):
+        reduced problems over Omega, certified with the worst-case CVaR oracle over all the
+        scenarios, and Omega kept from one kappa to the next. By default False (full problem).
     theta_min : float, optional
         Minimum damping of Unit-Slope method, by default 1e-3
     max_iter : int, optional
@@ -1050,7 +1323,7 @@ def WassDRO_CVaRCC(
     ValueError
         If the initial bracket does not satisfy H(kappa_l) <= 0 < H(kappa_u)
     """
-    
+
     if logger:
         log = get_logger("CVaRCC", level="INFO")
         log.info("-"*50)
@@ -1061,107 +1334,64 @@ def WassDRO_CVaRCC(
         log.info(f"theta_min={theta_min}, warm_start={'Yes' if warm is not None else 'No'}")
         log.info("-"*50)
 
-    # Fix scenarios used (ALL)
-    if AS:
-        warm = problem.deterministic_avg()
-        g0 = problem.eval_g(warm, samples=train_samples)
-        if boost_samples is not None:
-            # Union of the weighted tails of every sample in S_in. With uniform-weight tails the
-            # bootstrap mass of Omega can be < 1-p, which makes the restricted CVaR constraint
-            # unbounded below in eta (i.e. vacuous) and the master ignores kappa.
-            Omega = set().union(*(_weighted_tail(g0, w_b, p) for w_b in boost_probs))
-        else:
-            sorted_scen = -np.sort(-g0)
-            idx_m = np.argmax(np.cumsum(np.ones_like(g0)) / len(g0) >= 1-p)
-            Omega = set(np.where(g0 >= sorted_scen[idx_m])[0])
-    else:
-        if train_samples is None:
-            Omega = _all_indices(problem)
-        else:
-            Omega = range(len(train_samples))
-
-    # Compute distances between 
+    # Distance matrix (computed once, in the space of xi) and nominal weights
     D = problem.compute_distances(norm=norm, samples=train_samples)
-    
+    S = D.shape[0]
+    probs = np.full(S, 1.0 / S)
+
+    # Active set (Section 7): Omega_0 = T^W(x_0) at the deterministic solution, completed until its
+    # nominal mass exceeds 1-p. Without active set Omega is the full set: (P_kappa^W) is solved directly.
+    if AS:
+        warm = problem.deterministic_avg() if train_samples is None else problem.deterministic_avg(sample=train_samples)
+        g0 = problem.eval_g(warm, train_samples)
+        Omega = _wass_initial_Omega(g0, p, epsilon, D, probs)
+        if logger:
+            log.info(f"Active set: |Omega_0| = {len(Omega)} of {S} scenarios.")
+    else:
+        Omega = set(range(S))
+
+    def _solve(kappa):
+        """One evaluation of the calibration (Section 6): x_kappa (active set) and H^W(kappa)."""
+        nonlocal Omega
+        x, _, obj, Omega_k, _, g, _, nvars, ncons = WassActiveSetCG(
+            problem = problem,
+            p = p,
+            kappa = kappa,
+            Omega = Omega,
+            D = D,
+            epsilon = epsilon,
+            warm = warm,
+            max_iter = 100,
+            log = log if logger else None,
+            samples = train_samples,
+            probs = probs
+        )
+        # Warm start across kappa: the active set of this kappa is the initial one of the next
+        Omega = Omega | Omega_k
+        H = _compute_H(
+            problem = problem,
+            x = x,
+            p = p,
+            epsilon = epsilon,
+            D = D,
+            samples = train_samples
+        )
+        return x, obj, g, nvars, ncons, H
+
     # Solve for lower bound
-    x_kappa_l, eta_l, obj_l, g_l, nvars_l, ncons_l = problem.SolveMaster(
-        alpha = p,
-        kappa = kappa_l,
-        Omega = Omega,
-        warm = warm,
-        epsilon = epsilon,
-        D = D,
-        samples = train_samples
-    )
-    H_l = _compute_H(
-        problem=problem,
-        x=x_kappa_l,
-        p=p,
-        epsilon = epsilon,
-        D = D,
-        samples = train_samples
-    )
+    x_kappa_l, obj_l, g_l, nvars_l, ncons_l, H_l = _solve(kappa_l)
 
     # Solve for upper bound
     if kappa_u is None:
         kappa_u = 1.0
-        x_kappa_u, eta_u, obj_u, g_u, nvars_u, ncons_u = problem.SolveMaster(
-            alpha = p,
-            kappa = kappa_u,
-            Omega = Omega,
-            warm = warm,
-            epsilon = epsilon,
-            D = D,
-            samples = train_samples
-        )
-        H_u = _compute_H(
-            problem=problem,
-            x=x_kappa_u,
-            p=p,
-            epsilon = epsilon,
-            D = D,
-            samples = train_samples
-        )
+        x_kappa_u, obj_u, g_u, nvars_u, ncons_u, H_u = _solve(kappa_u)
         while H_u <= 0:
             if logger:
                 log.info("")
-            kappa_u = 2 * kappa_u 
-            x_kappa_u, eta_u, obj_u, g_u, nvars_u, ncons_u = problem.SolveMaster(
-                    alpha = p,
-                    kappa = kappa_u,
-                    Omega = Omega,
-                    warm = warm,
-                    epsilon = epsilon,
-                    D = D,
-                    samples = train_samples
-                )
-            H_u = _compute_H(
-                problem=problem,
-                x=x_kappa_u,
-                p=p,
-                epsilon = epsilon,
-                D = D,
-                samples = train_samples
-            )
+            kappa_u = 2 * kappa_u
+            x_kappa_u, obj_u, g_u, nvars_u, ncons_u, H_u = _solve(kappa_u)
     else:
-        x_kappa_u, eta_u, obj_u, g_u, nvars_u, ncons_u = problem.SolveMaster(
-                alpha = p,
-                kappa = kappa_u,
-                Omega = Omega,
-                warm = warm,
-                epsilon = epsilon,
-                D = D,
-                samples = train_samples
-            )
-        H_u = _compute_H(
-            problem=problem,
-            x=x_kappa_u,
-            p=p,
-            epsilon = epsilon,
-            D = D,
-            samples = train_samples
-        )
-        
+        x_kappa_u, obj_u, g_u, nvars_u, ncons_u, H_u = _solve(kappa_u)
 
         # The given kappa_u is not guaranteed to be unsafe. E.g. in the bootstrap loop, re-solving at the
         # previous kappa* with the CVaR constraints of the new samples gives a more conservative design
@@ -1179,32 +1409,14 @@ def WassDRO_CVaRCC(
             step *= 2
             if logger:
                 log.info(f"H(kappa_u) <= 0: kappa_l <- {kappa_l}, trying kappa_u = {kappa_u}.")
-            x_kappa_u, eta_u, obj_u, g_u, nvars_u, ncons_u = problem.SolveMaster(
-                    alpha = p,
-                    kappa = kappa_u,
-                    Omega = Omega,
-                    warm = warm,
-                    epsilon = epsilon,
-                    D = D,
-                    samples = train_samples
-                )
-            H_u = _compute_H(
-                problem=problem,
-                x=x_kappa_u,
-                p=p,
-                epsilon = epsilon,
-                D = D,
-                samples = train_samples
-            )
+            x_kappa_u, obj_u, g_u, nvars_u, ncons_u, H_u = _solve(kappa_u)
 
-    # Omega = Omega_u
 
     if logger:
         log.info("Initial bracket:")
         log.info(f"    kappa_l={kappa_l:.7f}, H(kappa_l)={H_l:.7f}")
         log.info(f"    kappa_u={kappa_u:.7f}, H(kappa_u)={H_u:.7f}")
 
-    print(H_l, H_u, file=sys.stderr)
     # H(kappa_l) <= eps_h instead of H(kappa_l) <= 0: when kappa* = 0, H(0) = +8.9e-16 is round-off
     if H_l > eps_h or H_u <= 0:
         raise ValueError(f"Bounds must satisfy H(kappa_l) <= eps_h and H(kappa_u) > 0. H_l = {H_l}, H_u = {H_u}")
@@ -1261,25 +1473,8 @@ def WassDRO_CVaRCC(
             kappa_trial = 0.5 * (kappa_l + kappa_u)
             slope = float('nan')  # Not used in this case
 
-        Omega_trial = Omega
-        x_kappa_trial, eta_trial, obj_trial, g_trial, nvars_trial, ncons_trial = problem.SolveMaster(
-            alpha = p,
-            kappa = kappa_trial,
-            Omega = Omega,
-            warm = warm,
-            epsilon = epsilon,
-            D = D,
-            samples = train_samples
-        )
-        H_trial = _compute_H(
-            problem=problem,
-            x=x_kappa_trial,
-            p=p,
-            epsilon = epsilon,
-            D = D,
-            samples = train_samples
-        )
-        
+        x_kappa_trial, obj_trial, g_trial, nvars_trial, ncons_trial, H_trial = _solve(kappa_trial)
+
         if logger:
             log.info("-"*50)
             log.info(f"Iter {n}: w_n: {kappa_u - kappa_l}, theta: {slope:.6f}")
@@ -1289,7 +1484,7 @@ def WassDRO_CVaRCC(
 
 
         if H_trial <= 0:
-            kappa_l, H_l, Omega_l = kappa_trial, H_trial, Omega_trial
+            kappa_l, H_l = kappa_trial, H_trial
             x_safe, kappa_safe, H_safe = x_kappa_trial, kappa_trial, H_trial
             obj_safe = obj_trial
             nvars_safe, ncons_safe = nvars_trial, ncons_trial
@@ -1305,32 +1500,15 @@ def WassDRO_CVaRCC(
                 })
                 return rep
         else:
-            kappa_u, H_u, Omega_u = kappa_trial, H_trial, Omega_trial
+            kappa_u, H_u = kappa_trial, H_trial
 
         if kappa_u - kappa_l >= w_old:
             if logger:
                 log.info(f"Iter {n}: No progress in bracket width. Apply bisection.")
             kappa_trial = 0.5 * (kappa_l + kappa_u)
-            Omega_trial = Omega_l.union(Omega_u) if AS else Omega
 
             # Solve Master
-            x_kappa_trial, eta_trial, obj_trial, g_trial, nvars_trial, ncons_trial = problem.SolveMaster(
-                alpha = p,
-                kappa = kappa_trial,
-                Omega = Omega,
-                warm = warm,
-                epsilon = epsilon,
-                D = D,
-                samples = train_samples
-            )
-            H_trial = _compute_H(
-                problem=problem,
-                x=x_kappa_trial,
-                p=p,
-                epsilon = epsilon,
-                D = D,
-                samples = train_samples
-            )
+            x_kappa_trial, obj_trial, g_trial, nvars_trial, ncons_trial, H_trial = _solve(kappa_trial)
             if logger:
                 log.info(f"Iter {n}: w_n: {kappa_u - kappa_l}, w_old: {w_old:.6f}")
                 log.info(f"         kappa_l={kappa_l}, H(kappa_l)={H_l}")
@@ -1338,7 +1516,7 @@ def WassDRO_CVaRCC(
                 log.info(f"         kappa_t={kappa_trial}, H(kappa_t)={H_trial}")
 
             if H_trial <= 0:
-                kappa_l, H_l, Omega_l = kappa_trial, H_trial, Omega_trial
+                kappa_l, H_l = kappa_trial, H_trial
                 x_safe, kappa_safe, H_safe = x_kappa_trial, kappa_trial, H_trial
                 obj_safe = obj_trial
                 nvars_safe, ncons_safe = nvars_trial, ncons_trial
@@ -1354,8 +1532,8 @@ def WassDRO_CVaRCC(
                     })
                     return rep
             else:
-                kappa_u, H_u, Omega_u = kappa_trial, H_trial, Omega_trial
-        
+                kappa_u, H_u = kappa_trial, H_trial
+
         x_kappa_c, kappa_c, H_C = x_kappa_trial, kappa_trial, H_trial
         # Crop H_C if positive
         if H_C > 0.0:
