@@ -1,4 +1,4 @@
-# CVaR-CC: The CVaR–Chance-Constraint Approach
+# A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity
 
 This repository contains the code used in the paper:  **"A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity"**. Link to the prepint: https://e-archivo.uc3m.es/entities/publication/c632e253-ed20-4bc4-b719-673f5fb512e3
 
