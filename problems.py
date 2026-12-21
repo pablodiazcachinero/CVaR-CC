@@ -162,6 +162,7 @@ class Problem1(BaseProblem):
 
         m = ConcreteModel()
         m.S = O
+        m.R = range(S) # Wasserstein DRO: every origin r keeps z_r, also outside Omega (eq. 13)
 
         if warm is None:
             m.x1 = Var(bounds=(-10, 10))
@@ -176,17 +177,19 @@ class Problem1(BaseProblem):
 
         # Wasserstein DRO Problem
         if epsilon > 0:
-            m.z = Var(m.S, domain=NonNegativeReals)
+            m.z = Var(m.R, domain=NonNegativeReals)
             m.lamb = Var(domain=NonNegativeReals)
         
         m.viol = Constraint(m.S, rule=lambda mm, j:
             mm.v[j] >= lam1[j]*mm.x1 + (lam2[j]+3)*mm.x2 - 5 - mm.eta)
         if epsilon > 0:
             m.wass_var = Constraint(
-                m.S, m.S, rule = lambda mm, r, s:
+                m.R, m.S, rule = lambda mm, r, s:
                 mm.z[r] >= mm.v[s]-mm.lamb*D[r, s]
             )
-            m.cvar = Constraint(expr=m.eta + inv*(m.lamb*epsilon + pj*sum(m.z[r] for r in m.S)) <= kappa)
+            # sum over ALL origins r with the original weights (no renormalisation): the mass of the
+            # scenarios outside Omega can still be moved towards Omega
+            m.cvar = Constraint(expr=m.eta + inv*(m.lamb*epsilon + pj*sum(m.z[r] for r in m.R)) <= kappa)
         else:
             m.cvar = Constraint(expr=m.eta + inv*pj*sum(m.v[j] for j in m.S) <= kappa)
         gurobi_solve(m)
@@ -331,6 +334,90 @@ class Problem1(BaseProblem):
         # max_cvar = kappa
 
         return snapshot, float(value(m.obj)), gvec, max_cvar, arg_max_cvar, sum(1 for _ in m.component_data_objects(pyo.Var, active=True)), sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))
+    
+    def SolveMasterCR(self, Omega, kappa, alpha, warm, epsilon=0.0, norm=1, scale=None, samples=None):
+        """
+        Restricted master problem of the Wasserstein DRO with moving locations (CR ball).
+
+        B^CR = {Q on R^2 : W(P_hat, Q) <= epsilon}, ground metric
+            ||Delta|| = || (Delta_1/s_1, Delta_2/s_2) ||_norm,   s = scale (default (1, 1)).
+
+        g(x, xi) = a(x)^T xi + b(x) with a(x) = (x1, x2), b(x) = 3*x2 - 5, and Xi = R^2, so by
+        Proposition 2(i):
+            sup_{Q in B^CR} CVaR_p^Q(g) = CVaR_p^{P_hat}(g) + epsilon/(1-p) * ||a(x)||_*,
+            ||a(x)||_* = || (s_1*x1, s_2*x2) ||_{norm*},   1/norm + 1/norm* = 1.
+        The master is the nominal CVaR master plus ONE variable lamb >= ||a(x)||_*:
+            eta + 1/(1-p) * ( sum_{j in Omega} p_j v_j + epsilon*lamb ) <= kappa
+            v_j >= g_j(x) - eta,  v_j >= 0,                       j in Omega
+            lamb >= ||(s_1*x1, s_2*x2)||_*
+        norm = 1 or np.inf: LP.  norm = 2: second-order cone (Gurobi solves it as SOCP).
+        Neither the distance matrix D nor the variables z_r of every origin are needed.
+
+        Active set: dropping scenarios only drops terms v_j >= 0, so the problem over Omega is a
+        relaxation of the full one. Oracle at x_Omega: worst-case CVaR = nominal CVaR of ALL the
+        scenarios + epsilon/(1-p)*||a(x_Omega)||_*, and the worst-case tail is the nominal tail.
+
+        alpha is the probability level p (as in SolveMaster). Returns the same tuple as SolveMaster.
+        """
+        if samples is None:
+            S = self.ne
+            lam1, lam2 = self.lambda_1, self.lambda_2
+        else:
+            S = len(samples)
+            lam1, lam2 = self.lambda_1[samples], self.lambda_2[samples]
+        pj = 1.0/S
+        inv = 1.0/(1.0 - alpha)
+        s1, s2 = (1.0, 1.0) if scale is None else (float(scale[0]), float(scale[1]))
+
+        Omega_set = set(Omega)
+        is_full = (len(Omega_set) == S and Omega_set == set(range(S)))
+        O = range(S) if is_full else sorted(Omega_set)
+
+        m = ConcreteModel()
+        m.S = O
+
+        if warm is None:
+            m.x1 = Var(bounds=(-10, 10))
+            m.x2 = Var(bounds=(-10, 10))
+        else:
+            m.x1 = Var(bounds=(-10, 10), initialize=float(warm.get("x1", 0.0)))
+            m.x2 = Var(bounds=(-10, 10), initialize=float(warm.get("x2", 0.0)))
+
+        m.eta = Var(domain=Reals)
+        m.v   = Var(m.S, domain=NonNegativeReals)
+        m.obj = Objective(expr=-(m.x1 + m.x2), sense=minimize)
+
+        m.viol = Constraint(m.S, rule=lambda mm, j:
+            mm.v[j] >= lam1[j]*mm.x1 + (lam2[j]+3)*mm.x2 - 5 - mm.eta)
+
+        if epsilon > 0:
+            # lamb >= ||a(x)||_*  with  a(x) = (x1, x2) scaled by the ground metric
+            m.lamb = Var(domain=NonNegativeReals)
+            a = (s1*m.x1, s2*m.x2)
+            if norm == 1:                    # dual norm l_inf: lamb >= |a_k|
+                m.dual_norm = pyo.ConstraintList()
+                for ak in a:
+                    m.dual_norm.add(m.lamb >= ak)
+                    m.dual_norm.add(m.lamb >= -ak)
+            elif np.isinf(norm):             # dual norm l_1: lamb >= |a_1| + |a_2|
+                m.K = range(2)
+                m.t = Var(m.K, domain=NonNegativeReals)
+                m.abs_pos = Constraint(m.K, rule=lambda mm, k: mm.t[k] >= a[k])
+                m.abs_neg = Constraint(m.K, rule=lambda mm, k: mm.t[k] >= -a[k])
+                m.dual_norm = Constraint(expr=m.lamb >= sum(m.t[k] for k in m.K))
+            elif norm == 2:                  # dual norm l_2: second-order cone
+                m.dual_norm = Constraint(expr=a[0]**2 + a[1]**2 <= m.lamb**2)
+            else:
+                raise ValueError("norm must be 1, 2 or np.inf")
+
+            m.cvar = Constraint(expr=m.eta + inv*(pj*sum(m.v[j] for j in m.S) + epsilon*m.lamb) <= kappa)
+        else:
+            m.cvar = Constraint(expr=m.eta + inv*pj*sum(m.v[j] for j in m.S) <= kappa)
+
+        gurobi_solve(m)
+        snapshot = {"x1": float(value(m.x1)), "x2": float(value(m.x2))}
+        gvec = self.g_eval(snapshot["x1"], snapshot["x2"], samples)
+        return snapshot, float(value(m.eta)), float(value(m.obj)), gvec, sum(1 for _ in m.component_data_objects(pyo.Var, active=True)), sum(1 for _ in m.component_data_objects(pyo.Constraint, active=True))
 
 
 # ==========================

@@ -163,7 +163,7 @@ class ExperimentRunner:
                 kappa_l=self.cfg.kappa_l,
                 kappa_u=self.cfg.kappa_u,
                 unit_slope=True,
-                AS=False,
+                AS=True,
                 theta_min=self.cfg.theta_min,
                 max_iter=self.cfg.max_iter,
                 logger=self.cfg.logger,
