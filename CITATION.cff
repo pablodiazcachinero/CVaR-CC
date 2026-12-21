@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 type: software
-title: "Code for 'A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity'"
+title: "Code: A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity"
 abstract: >-
   Code for the paper "A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity".
   The framework implements several iterative root-finding methodologies to solve chance-constrained optimization problems reformulated via Conditional Value-at-Risk (CVaR).

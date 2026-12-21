@@ -147,7 +147,7 @@ If you find this repository useful, please cite it as:
 ```latex
   @misc{2026CVaRCC,
     author = {Víctor Collado and Pablo Diaz-Cachinero and Roberto Mínguez},
-    title = {Code for 'A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity'},
+    title = {Code: A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity},
     year = {2026},
     doi = {10.5281/zenodo.25493942}
   }
