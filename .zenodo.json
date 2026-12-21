@@ -1,0 +1,35 @@
+{
+    "upload_type": "software",
+    "title": "A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity",
+    "description": "<p>Code for the paper <em>A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity</em>.</p><p>The framework implements several iterative root-finding methodologies to solve chance-constrained optimization problems reformulated via Conditional Value-at-Risk (CVaR).</p>",
+    "creators": [
+    {
+        "name": "Collado, Víctor",
+        "affiliation": "Universidad Carlos III de Madrid",
+        "orcid": "0009-0003-1397-789X"
+    },
+    {
+        "name": "Diaz-Cachinero, Pablo",
+        "affiliation": "Universidad Carlos III de Madrid",
+        "orcid": "0000-0001-6367-2099"
+    },
+    {
+        "name": "Mínguez, Roberto",
+        "affiliation": "Universidad Carlos III de Madrid",
+        "orcid": "0000-0001-7180-3845"
+    }
+    ],
+    "license": "MIT",
+    "keywords": [
+        "Reliability-based optimization",
+        "Chance constraints",
+        "Buffered failure probability",
+        "Superquantile (CVaR)",
+        "Scenario-based optimization",
+        "Failure severity",
+        "Large-scale optimization"
+    ],
+    "language": "eng",
+    "access_right": "open",
+    "notes": "This work has been supported by grant PID2023-151013NB-I00 (ASTRAL) funded by MCIN/AEI/10.13039/501100011033 and by the European Union NextGenerationEU/PRTR, and by grant AIA2025-163820-C54 (TWINPEACS:RISK) funded by MICIU/AEI/10.13039/501100011033."
+}

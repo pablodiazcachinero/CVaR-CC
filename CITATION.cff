@@ -1,0 +1,33 @@
+cff-version: 1.0.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity"
+abstract: >-
+  Code for the paper "AA CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity".
+  The framework implements several iterative root-finding methodologies to solve chance-constrained optimization problems reformulated via Conditional Value-at-Risk (CVaR).
+authors:
+  - given-names: Víctor
+    family-names: Collado
+    affiliation: Universidad Carlos III de Madrid
+    orcid: "https://orcid.org/0009-0003-1397-789X"
+  - given-names: Pablo
+    family-names: Diaz-Cachinero
+    affiliation: Universidad Carlos III de Madrid
+    orcid: "https://orcid.org/0000-0001-6367-2099"
+  - given-names: Roberto
+    family-names: Mínguez
+    affiliation: Universidad Carlos III de Madrid
+    orcid: "https://orcid.org/0000-0001-7180-3845"
+license: MIT
+repository-code: "https://github.com/pablodiazcachinero/CVaR-CC"
+version: 1.0.0
+date-released: 2026-12-21
+keywords:
+  - Reliability-based optimization
+  - Chance constraints
+  - Buffered failure probability
+  - Superquantile (CVaR)
+  - Scenario-based optimization
+  - Failure severity
+  - Large-scale optimization
+# doi: 10.5281/zenodo.XXXXXXX   # ← añadir tras la primera release (concept DOI)
