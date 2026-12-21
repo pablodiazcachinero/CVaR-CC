@@ -153,6 +153,22 @@ If you find this repository useful, please cite it as:
 
 ---
 
+## Acknowledgements
+
+This work has been supported by the following research projects:
+
+- **ASTRAL** — *Algorithms for Stochastic Optimization Using Data-driven and Learning Analysis* (*Algoritmos para Optimización Estocástica Utilizando Análisis Basados en Datos y Aprendizaje*).  
+  Grant PID2023-151013NB-I00 funded by MCIN/AEI/10.13039/501100011033 and by the European Union NextGenerationEU/PRTR.
+
+  <img src="assets/funding_ASTRAL.jpg" alt="Algorithms for Stochastic Optimization Using Data-driven and Learning Analysis (ASTRAL). Logos: Ministerio de Ciencia e Innovación; Financiado por la Unión Europea NextGenerationEU; Plan de Recuperación, Transformación y Resiliencia; Agencia Estatal de Investigación. Ayuda PID2023-151013NB-I00 financiada por MCIN/AEI/10.13039/501100011033 y por la Unión Europea NextGenerationEU/PRTR" width="700">
+
+- **TWINPEACS:RISK** — *Towards a digital TWIN for Physical and socio-Economic Analysis of Coastal Systems: Risk* (*Hacia un gemelo digital para el análisis físico y socioeconómico de sistemas costeros: Riesgo*).  
+  Grant AIA2025-163820-C54 funded by MICIU/AEI/10.13039/501100011033.
+
+  <img src="assets/funding_TWINPEACS_RISK.jpg" alt="TWINPEACS:RISK. Towards a digital TWIN for Physical and socio-Economic Analysis of Coastal Systems: Risk. Logos: Ministerio de Ciencia, Innovación y Universidades; Agencia Estatal de Investigación. Ayuda AIA2025-163820-C54 financiada por MICIU/AEI/10.13039/501100011033" width="700">
+
+---
+
 ## Contact
 
 This repository is under active development.  For questions, feedback, or suggestions, feel free to open an issue on GitHub or reach us directly at:  
