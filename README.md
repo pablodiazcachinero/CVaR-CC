@@ -1,5 +1,7 @@
 # A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25493942.svg)](https://doi.org/10.5281/zenodo.25493942)
+
 This repository contains the code used in the paper:  **"A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity"**. Link to the prepint: https://e-archivo.uc3m.es/entities/publication/c632e253-ed20-4bc4-b719-673f5fb512e3
 
 The framework implements several iterative root-finding methodologies to solve chance-constrained optimization problems reformulated via Conditional Value-at-Risk (CVaR).
@@ -143,11 +145,11 @@ conda env create -f environment.yml
 If you find this repository useful, please cite it as:
 
 ```latex
-  @misc{colladodiazminguezcvarcc2026,
+  @misc{2026CVaRCC,
     author = {Víctor Collado and Pablo Diaz-Cachinero and Roberto Mínguez},
-    title = {A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity},
+    title = {Code for "A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity"},
     year = {2026},
-    url = {https://github.com/pablodiazcachinero/CVaR-CC}
+    doi = {10.5281/zenodo.25493942}
   }
 ```
 

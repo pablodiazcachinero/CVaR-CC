@@ -1,6 +1,6 @@
 {
     "upload_type": "software",
-    "title": "A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity",
+    "title": "Code for 'A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity'",
     "description": "<p>Code for the paper <em>A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity</em>.</p><p>The framework implements several iterative root-finding methodologies to solve chance-constrained optimization problems reformulated via Conditional Value-at-Risk (CVaR).</p>",
     "creators": [
     {
