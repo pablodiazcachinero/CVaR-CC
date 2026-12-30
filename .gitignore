@@ -1,4 +1,5 @@
 *.csv
+!simulations/problemprob*/RESULTS_*_method_[A-Z]*.csv
 __pycache__/*
 logs/*
 *.png
