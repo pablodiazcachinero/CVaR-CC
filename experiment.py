@@ -34,7 +34,7 @@ class ExperimentConfig:
     logger: bool = False
     # Tuning parameters for the CVaRCC method
     kappa_l: float = 0.0
-    kappa_u: float = 1.0
+    kappa_u: float | None = 1.0  # Problem 4 needs 1000.0; None searches for it
     eps_h: float = 1e-6
     eps_k: float = 1e-6
     theta_min: float = 1e-3

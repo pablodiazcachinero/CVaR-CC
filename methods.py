@@ -144,6 +144,9 @@ def ActiveSetCG(
 # Main: CVaRCC
 # ======================
 
+# Maximum number of times kappa_u is doubled when it is not given (kappa_u=None)
+MAX_KAPPA_EXPANSIONS = 30
+
 
 def CVaRCC(
     problem: BaseProblem,
@@ -178,7 +181,8 @@ def CVaRCC(
     kappa_l : float, optional
         Lower bound for CVaR-calibrated path, by default 0.0
     kappa_u : float, optional
-        Upper bound for CVaR-calibrated path, by default None
+        Upper bound for CVaR-calibrated path, by default None. If None, it starts
+        at 1 and is doubled until H(kappa_u) > 0
     unit_slope : bool, optional
         Whether to apply Unit-Slope Acceleration, by default True
     AS : bool, optional
@@ -247,7 +251,9 @@ def CVaRCC(
             max_iter = 100,
             log = log if logger else None,
         )
-        while H_u <= 1e-6:
+        n_expand = 0
+        while H_u <= 1e-6 and n_expand < MAX_KAPPA_EXPANSIONS:
+            n_expand += 1
             if logger:
                 log.info("")
             kappa_u = 2 * kappa_u 
@@ -279,11 +285,16 @@ def CVaRCC(
         log.info(f"    kappa_u={kappa_u:.7f}, H(kappa_u)={H_u:.7f}, cvar_u={cvar_u:.4f}, |Omega|={len(Omega_u)}")
 
     if H_l > 0 or H_u <= 0:
-        raise ValueError(f"Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u). H_l = {H_l}, H_u = {H_u}")
+        raise ValueError(
+            f"Bounds must satisfy H(kappa_l) <= 0 < H(kappa_u). H_l = {H_l}, H_u = {H_u}, "
+            f"kappa_l = {kappa_l}, kappa_u = {kappa_u}. If H_u <= 0, use a larger kappa_u (1000 for Problem 4)."
+        )
     
     # Update safe incumbent
     x_safe, kappa_safe, H_safe = x_kappa_l, kappa_l, H_l
     cvar_safe, g_safe, obj_safe = cvar_l, g_l, obj_l
+    nvars_safe, ncons_safe = nvars_l, ncons_l
+    slope = float('nan')  # Until a unit-slope step is accepted
 
     if abs(H_l) <= eps_h:
         cc_prob = np.mean(g_l <= 0)
