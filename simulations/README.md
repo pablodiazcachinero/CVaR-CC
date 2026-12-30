@@ -8,8 +8,7 @@ One row per run. Methods 1-4 (`Bisection`, `Unit-Slope`, `Bisection_AS`, `Unit-S
 cover seeds 0-4, p = 0.90, 0.95, 0.99 and S = 1000, 5000, 10000, 50000 (60 rows per file).
 Problem 4 was only solved with `Unit-Slope_AS`. `SAA` covers seed 0 and S = 5000.
 
-- Columns are described in `main.ipynb`. The probability level is called `p` in the most
-  recent files and `pf0` in the older ones; both are the reliability level.
+- Columns are described in `main.ipynb`; `p` is the reliability level.
 - `time_s` depends on the computer.
 - Problem 1 was solved twice with `SAA`, with the same solutions up to 1e-13. The run times
   in the paper and in `analysis.ipynb` come from `RESULTS_prob1_method_SAA_article_times.csv`
