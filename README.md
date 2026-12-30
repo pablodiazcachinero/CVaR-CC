@@ -2,7 +2,7 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25493942.svg)](https://doi.org/10.5281/zenodo.25493942)
 
-This repository contains the code used in the paper:  **"A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity"**. Link to the prepint: https://e-archivo.uc3m.es/entities/publication/c632e253-ed20-4bc4-b719-673f5fb512e3
+This repository contains the code used in the paper:  **"A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity"**. Link to the preprint: https://e-archivo.uc3m.es/entities/publication/c632e253-ed20-4bc4-b719-673f5fb512e3
 
 The framework implements several iterative root-finding methodologies to solve chance-constrained optimization problems reformulated via Conditional Value-at-Risk (CVaR).
 
@@ -12,131 +12,102 @@ The framework implements several iterative root-finding methodologies to solve c
 
 The framework is organized into the following files:
 
-- **`main.ipynb`** → The entry point (main script). Run this file to execute experiments.  
+- **`main.ipynb`** → The entry point. It contains a quick check and the script that runs the experiments.  
+- **`analysis.ipynb`** → Generates the figures and tables of the paper from the stored results.  
 - **`methods.py`** → Methodologies implemented in the paper.  
-- **`solvers.py`**  → Auxiliarly functions related to solvers.  
-- **`experiment.py`** → Auxiliarly functions to run experiments.  
+- **`solvers.py`**  → Auxiliary functions related to solvers.  
+- **`experiment.py`** → Auxiliary functions to run experiments.  
 - **`problems.py`** → Problems solved in the paper.  
-- **`logger.py`** → Logger used in the methodology for debugging.
+- **`logger.py`** → Logger used in the methodology for debugging.  
+- **`simulations/`** → Published results used by `analysis.ipynb` (see `simulations/README.md`).
 
-The files must be in the **same folder** so that `main.ipynb` can import the framework correctly.  
+The Python files must be in the **same folder** as the notebooks, and the notebooks must be run from that folder.  
 
 ---
 
-## Usage Example: Solving problem 2 using Unit-Slope-AS method
+## Installation
 
-Edit **`main.ipynb`** to select one problem and one methodology, then run it.
-
-```python
-# =================================================
-# main.ipynb
-# Date: 17/09/26
-# Authors: Víctor Collado, Pablo Diaz-Cachinero and Roberto Mínguez
-# =================================================
-
-# =================================================
-#  This script runs the numerical experiments for the CVaR-calibrated paper. 
-#  It allows choosing one of the four test problems and one of the 
-#  five methodologies, then iterates over different seeds, probability levels, 
-#  and scenario sizes.
-#
-#  Problems available (from the paper):
-#   - "prob1": Linear chance constraint
-#   - "prob2": Quadratic nonconvex chance constraint
-#   - "prob3": Blending problem chance constraint
-#   - "prob4": Energy storage / reservoir management problem
-#
-#  Methodologies available (from the paper):
-#   - 1: Bisection (Algorithm 1)
-#   - 2: Unit-Slope (Algorithm 2)
-#   - 3: Bisection-AS (Algorithm 1-3)
-#   - 4: Unit-Slope-AS (Algorithm 4)       
-#   - 5: SAA           
-#
-#  Note: only ONE problem and ONE methodology can be selected at a time.
-#
-#  Parameters:
-#   - seeds     : random seeds for reproducibility
-#   - p_vals   : values of the probability level p
-#   - ne_vals   : number of scenarios
-#
-#  The results will be saved in a CSV file whose name encodes the 
-#  problem and methodology chosen
-#
-#  CSV output columns:
-#   - method  : ID of the solution methodology (1–5)
-#   - problem : Problem instance name ("prob1"–"prob4")
-#   - seed    : Random seed for reproducibility
-#   - p       : Target probability level p
-#   - ne      : Number of sampled scenarios
-#   - fobj    : Optimal objective value
-#   - x1, x2  : Decision variables (or aggregated solution components)
-#   - H       : Calibration signal function (quantile) 
-#   - CVaR    : Conditional Value-at-Risk 
-#   - slope   : Approximate derivative, computed as ΔH / Δκ 
-#   - iters   : Number of iterations (n) performed by the method
-#   - time_s  : Total runtime (in seconds)
-#   - nvars   : Total number of variables
-#   - ncons   : Total number of constraints
-#   - CC_prob : Empirical chance constraint probability
-#   - kappa   : Calibration parameter
-#   - VaR     : Value-at-Risk 
-# =================================================
-
-%reset -sf
-
-import os
-
-from experiment import ExperimentConfig, ExperimentRunner, make_problem
-
-# Select problem and methodology
-problem_name = "prob1"   # "prob1" | "prob2" | "prob3" | "prob4"
-method       = 4         # 1, 2, 3, 4 or 5
-method_name = {1: "Bisection", 2: "Unit-Slope", 3: "Bisection_AS", 4: "Unit-Slope_AS", 5: "SAA"}
-
-# Seeds for reproducibility
-seeds        = [0, 1, 2, 3, 4]
-
-# Probability levels
-pf_vals      = [0.90, 0.95, 0.99]
-
-# Number of scenarios
-ne_vals      = [1000, 5000, 10000, 50000]
-
-folder_path = f"results/problem{problem_name}"
-os.makedirs(f"{folder_path}", exist_ok=True)
-# Configuration object: 
-cfg = ExperimentConfig(
-    seeds=seeds, 
-    p_vals=pf_vals,
-    ne_vals=ne_vals,
-    csv_path=f"{folder_path}/RESULTS_{problem_name}_method_{method_name[method]}.csv", 
-    logger=True,
-    kappa_l=0.0,
-    kappa_u=1.0,
-    eps_h=1e-6,
-    eps_k=1e-6,
-    theta_min=1e-3,
-    max_iter=1000,
-    )
-
-# Build the selected problem
-prob = make_problem(problem_name)
-
-# Create runner and execute experiments
-runner = ExperimentRunner(prob, cfg)
-runner.run(method=method)
-```
----
-
-## Versions
-
-The experiments were executed using the `environment.yml` file available in the repository. To create the environment use:
+Create the environment and open JupyterLab from the folder of the repository:
 
 ```terminal
 conda env create -f environment.yml
+conda activate CVaR_CC
+jupyter lab
 ```
 
+The code has been tested on Windows. The environment can also be resolved on Linux, but the code has not been run there.
+
+### Gurobi license
+
+The published results were computed with Gurobi 13.0.2, the version set in `environment.yml`. Installing the package does not provide a full license. Without one, Gurobi uses a size-limited license:
+
+- It is enough for the quick check, and for Problems 1, 2 and 3 with 1000 scenarios and the Unit-Slope-AS method.
+- It is not enough for Problem 4 or for 5000 scenarios or more, which fail with `Model too large for size-limited license`.
+
+Gurobi offers free academic licenses at https://www.gurobi.com/academia/academic-program-and-licenses/.
+
+---
+
+## Quick check: Problem 1 with the Unit-Slope-AS method
+
+This is the first cell of `main.ipynb` and takes a few seconds:
+
+```python
+from experiment import ExperimentConfig, ExperimentRunner, make_problem
+
+cfg = ExperimentConfig(seeds=[0], p_vals=[0.90], ne_vals=[1000], max_iter=1000)
+r = ExperimentRunner(make_problem("prob1"), cfg).solve_instance(method=4, seed=0, p=0.90, ne=1000)
+print(r["fobj"], r["H"], r["CC_prob"])
+```
+
+Expected values: objective ≈ -4.50552, H ≈ -4.1e-07 and reliability 0.901.
+
+---
+
+## Running the experiments
+
+Select one problem and one methodology in the experiments cell of **`main.ipynb`**, then run it:
+
+| `problem_name` | Problem |
+|---|---|
+| `"prob1"` | Linear chance constraint |
+| `"prob2"` | Quadratic nonconvex chance constraint |
+| `"prob3"` | Blending problem |
+| `"prob4"` | Energy storage / reservoir management |
+
+| `method` | Methodology |
+|---|---|
+| 1 | Bisection |
+| 2 | Unit-Slope |
+| 3 | Bisection-AS |
+| 4 | Unit-Slope-AS |
+| 5 | Sample Average Approximation (SAA) |
+
+- Results are saved in `results/problem<name>/`, and the SAA solutions in `results/pickle/`. The CSV columns are described in `main.ipynb`.
+- Runs already stored in the CSV are skipped, so an interrupted batch can be resumed. Move or delete the CSV to repeat them, for example after changing a tolerance.
+- Problem 4 needs a larger initial bracket (`kappa_u = 1000`), which `main.ipynb` sets automatically.
+
+Approximate time of all the published runs:
+
+| Problem | Methods 1-4 | SAA |
+|---|---|---|
+| 1 | 2 h | 15 h |
+| 2 | 11 h | 4 h |
+| 3 | 3 h | 0.1 h |
+| 4 | 29 h (method 4 only) | 30 h |
+
+SAA has a limit of 10 hours per instance. Solutions that reach it may change between computers.
+
+---
+
+## Reproducing the figures and tables
+
+Run `analysis.ipynb`. It reads the published results, so the experiments do not have to be repeated. Problems 1, 2 and 3 take less than a minute each, and Problem 4 about 17 minutes. Figures are saved in `simulations/figures/`.
+
+Two variables in the second code cell change this behaviour:
+
+- `DATA_DIR = "results"` reads the results of your own runs. The figures need all the methods they compare, and Problem 4 also needs `saa_result099.pkl`, which has to be copied from `simulations/problemprob4/`.
+- `RERUN_SAA = True` solves SAA again instead of loading the stored solutions. Problems 1 and 2 may take up to 10 hours each.
 
 ---
 
