@@ -23,7 +23,7 @@ Problem 4 was only solved with `Unit-Slope_AS`. `SAA` covers seed 0 and S = 5000
   the best one found and may change between computers (Problem 1 with p = 0.90 and all of
   Problem 4).
 
-## `pickle/prob<k>_saa_solution_<S>_<p>.pkl`
+## `pickle/prob<k>_saa_solution_<S>_<p>_seed<seed>.pkl`
 
 SAA solutions (decision variables only), all of them for seed 0. The files with S = 1000
 belong to the figures of `analysis.ipynb`; those of Problems 1 and 2 also reached the

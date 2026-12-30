@@ -72,6 +72,17 @@ class ExperimentRunner:
             with path.open("w", newline="") as f:
                 csv.writer(f).writerow(COMMON_HEADER)
 
+    def _completed_runs(self, path: pathlib.Path) -> set[tuple]:
+        """Return the (method, problem, seed, p, ne) already stored in the CSV."""
+        with path.open(newline="") as f:
+            reader = csv.DictReader(f)
+            if tuple(reader.fieldnames or ()) != COMMON_HEADER:
+                raise ValueError(f"{path} has a different header. Move or delete it before running.")
+            return {
+                (int(r["method"]), r["problem"], int(r["seed"]), float(r["p"]), int(r["ne"]))
+                for r in reader
+            }
+
     def solve_instance(self, method: int, seed: int, p: float, ne: int) -> dict[str, Any]:
         t0 = time.perf_counter()
         self.problem.sample_random(seed, ne)
@@ -140,11 +151,19 @@ class ExperimentRunner:
 
     def run(self, method: int):
         csv_path = pathlib.Path(self.cfg.csv_path)
+        csv_path.parent.mkdir(parents=True, exist_ok=True)
         self._ensure_header(csv_path)
+        # Runs already in the CSV are skipped. Delete the file to repeat them,
+        # for example after changing the tolerances.
+        completed = self._completed_runs(csv_path)
         for pf in self.cfg.p_vals:
             for sd in self.cfg.seeds:
                 for ne in self.cfg.ne_vals:
                     print(f"→ method={method}, problem={self.problem.name}, seed={sd}, p={pf}, ne={ne} …", end="", flush=True)
+                    key = (method, self.problem.name, int(sd), float(pf), int(ne))
+                    if key in completed:
+                        print("already in CSV, skipped")
+                        continue
                     with contextlib.redirect_stdout(io.StringIO()):
                         rec = self.solve_instance(method, sd, pf, ne)
 
@@ -173,5 +192,6 @@ class ExperimentRunner:
                     with csv_path.open("a", newline="") as f:
                         w = csv.DictWriter(f, fieldnames=COMMON_HEADER)
                         w.writerow(row)
+                    completed.add(key)
                     print("ok")
         print(f"\nAccumulated results in: {csv_path.resolve()}\n")

@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import pathlib
+import pickle
 from collections.abc import Iterable
 from typing import Any
 
@@ -36,6 +38,17 @@ def _all_indices(problem: BaseProblem):
     if getattr(problem, "S",  None) is not None:
         return range(problem.S)
     raise RuntimeError("Problem does not expose scenario size via .ne or .S")
+
+
+# Folder where the SAA solutions are saved (analysis.ipynb reads them from DATA_DIR/pickle)
+SAA_DIR = pathlib.Path("results/pickle")
+
+
+def _saa_solution_path(problem: BaseProblem, alpha: float) -> pathlib.Path:
+    """Return the file of the SAA solution, creating its folder if needed."""
+    SAA_DIR.mkdir(parents=True, exist_ok=True)
+    ne = len(_all_indices(problem))
+    return SAA_DIR / f"{problem.name}_saa_solution_{ne}_{alpha}_seed{problem.seed}.pkl"
 
 
 # ==========================
@@ -112,6 +125,7 @@ class Problem1(BaseProblem):
 
     def sample_random(self, seed: int, ne: int):
         np.random.seed(seed)
+        self.seed = seed
         self.ne = ne
         self.lambda_1 = np.random.normal( 1.0, 0.20, ne)
         self.lambda_2 = np.random.normal(-2.0, 0.10, ne)
@@ -166,6 +180,7 @@ class Problem1(BaseProblem):
                 "x1": snapshot["x1"], "x2": snapshot["x2"]}
 
     def saa_solve(self, alpha: float) -> dict[str, Any]:
+        solution_path = _saa_solution_path(self, alpha)  # before solving, so a bad path fails early
         S = self.ne
         lam1, lam2 = self.lambda_1, self.lambda_2
         X1_MAX = X2_MAX = 20.0
@@ -195,8 +210,7 @@ class Problem1(BaseProblem):
             mip_gap = float("nan")
 
         # Save x* to pickle file for analysis use
-        with open(f"pickle/prob1_saa_solution_{S}_{alpha}.pkl", "wb") as f:
-            import pickle
+        with solution_path.open("wb") as f:
             pickle.dump({"x1": x1_opt, "x2": x2_opt}, f)
 
         return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": None, "CVaR": cvar, 
@@ -216,6 +230,7 @@ class Problem2(BaseProblem):
 
     def sample_random(self, seed: int, ne: int):
         np.random.seed(seed)
+        self.seed = seed
         self.ne = ne
         self.lambda_1 = np.random.normal( 1.0, 0.20, ne)
         self.lambda_2 = np.random.normal(-2.0, 0.10, ne)
@@ -270,6 +285,7 @@ class Problem2(BaseProblem):
                 "x1": snapshot["x1"], "x2": snapshot["x2"]}
 
     def saa_solve(self, alpha: float) -> dict[str, Any]:
+        solution_path = _saa_solution_path(self, alpha)  # before solving, so a bad path fails early
         ne = self.ne
         lam1, lam2 = self.lambda_1, self.lambda_2
         bigM = 20.0
@@ -299,8 +315,7 @@ class Problem2(BaseProblem):
             mip_gap = float("nan")
 
         # Save x* to pickle file for analysis use
-        with open(f"pickle/prob2_saa_solution_{ne}_{alpha}.pkl", "wb") as f:
-            import pickle
+        with solution_path.open("wb") as f:
             pickle.dump({"x1": x1_opt, "x2": x2_opt}, f)
 
         return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": None, "CVaR": cvar, 
@@ -320,6 +335,7 @@ class Problem3(BaseProblem):
 
     def sample_random(self, seed: int, ne: int):
         np.random.seed(seed)
+        self.seed = seed
         self.ne = ne
         self.w1 = np.random.uniform(low=1.0,   high=4.0,  size=ne)
         self.w2 = np.random.uniform(low=1/3.0, high=1.0,  size=ne)
@@ -376,6 +392,7 @@ class Problem3(BaseProblem):
                 "x1": snapshot["x1"], "x2": snapshot["x2"]}
 
     def saa_solve(self, alpha: float) -> dict[str, Any]:
+        solution_path = _saa_solution_path(self, alpha)  # before solving, so a bad path fails early
         S = self.ne
         w1, w2 = self.w1, self.w2
         bigM = 7.0
@@ -407,8 +424,7 @@ class Problem3(BaseProblem):
             mip_gap = float("nan")
 
         # Save x* to pickle file for analysis use
-        with open(f"pickle/prob3_saa_solution_{S}_{alpha}.pkl", "wb") as f:
-            import pickle
+        with solution_path.open("wb") as f:
             pickle.dump({"x1": x1_opt, "x2": x2_opt}, f)
 
         return {"fobj": fobj, "x1": x1_opt, "x2": x2_opt, "VaR": None, "CVaR": cvar, 
@@ -452,6 +468,7 @@ class Problem4(BaseProblem):
 
     def sample_random(self, seed: int, ne: int):
         np.random.seed(seed)
+        self.seed = seed
         self.S = ne
         L1 = self._chol_bidiag(self.T, self.sigma1, self.rho1)
         L2 = self._chol_bidiag(self.T, self.sigma2, self.rho2)
@@ -552,6 +569,7 @@ class Problem4(BaseProblem):
         return {"fobj": obj, "x1": snapshot["x1"], "x2": snapshot["x2"], "x3": snapshot["x3"]}
 
     def saa_solve(self, alpha: float) -> dict[str, Any]:
+        solution_path = _saa_solution_path(self, alpha)  # before solving, so a bad path fails early
         S, T = self.S, self.T
         c1, c2, c3 = self.c
         bigM = 25_000
@@ -607,8 +625,7 @@ class Problem4(BaseProblem):
             mip_gap = float("nan")
 
         # Save x* to pickle file for analysis use
-        with open(f"pickle/prob4_saa_solution_{S}_{alpha}.pkl", "wb") as f:
-            import pickle
+        with solution_path.open("wb") as f:
             pickle.dump({"x1": x1_sol, "x2": x2_sol, "x3": x3_sol}, f)
 
         return {"fobj": fobj, "VaR": None, "CVaR": cvar_opt, 
@@ -628,6 +645,7 @@ class Problem5(BaseProblem):
 
     def sample_random(self, seed: int, ne: int):
         np.random.seed(seed)
+        self.seed = seed
         self.ne = ne
         self.lambda_1 = np.random.normal( 0.0, 1.0, ne)
         self.lambda_2 = np.random.normal( 0.0, 2.0, ne)
