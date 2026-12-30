@@ -20,8 +20,8 @@ authors:
     orcid: "https://orcid.org/0000-0001-7180-3845"
 license: MIT
 repository-code: "https://github.com/pablodiazcachinero/CVaR-CC"
-version: 1.0.0
-date-released: 2026-12-21
+version: 1.0.1
+date-released: 2026-12-30
 keywords:
   - Reliability-based optimization
   - Chance constraints
