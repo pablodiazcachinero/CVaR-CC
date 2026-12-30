@@ -29,6 +29,14 @@
         "Failure severity",
         "Large-scale optimization"
     ],
+    "related_identifiers": [
+        {
+            "identifier": "10.1016/j.ress.2026.114141",
+            "scheme": "doi",
+            "relation": "isSupplementTo",
+            "resource_type": "publication-article"
+        }
+    ],
     "language": "eng",
     "access_right": "open",
     "notes": "This work has been supported by grant PID2023-151013NB-I00 (ASTRAL) funded by MCIN/AEI/10.13039/501100011033 and by the European Union NextGenerationEU/PRTR, and by grant AIA2025-163820-C54 (TWINPEACS:RISK) funded by MICIU/AEI/10.13039/501100011033."

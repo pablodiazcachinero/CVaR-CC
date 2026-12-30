@@ -31,3 +31,20 @@ keywords:
   - Failure severity
   - Large-scale optimization
 doi: 10.5281/zenodo.25493942
+references:
+  - type: article
+    title: "A CVaR-calibrated convex framework for scenario-based reliability optimization: Controlling failure probability and failure severity"
+    authors:
+      - given-names: Víctor
+        family-names: Collado
+        orcid: "https://orcid.org/0009-0003-1397-789X"
+      - given-names: Pablo
+        family-names: Diaz-Cachinero
+        orcid: "https://orcid.org/0000-0001-6367-2099"
+      - given-names: Roberto
+        family-names: Mínguez
+        orcid: "https://orcid.org/0000-0001-7180-3845"
+    journal: "Reliability Engineering & System Safety"
+    year: 2026
+    start: "114141"
+    doi: 10.1016/j.ress.2026.114141

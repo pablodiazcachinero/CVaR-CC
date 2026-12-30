@@ -164,8 +164,8 @@ def CVaRCC(
 ) -> dict[str, Any]:
     """
     Solves the Chance-Constratint Optimization problem based on the
-    CVaR-Calibrated path approach of *PAPER* developed by V. Collado, 
-    P. Díaz-Cachinero and R. Mínguez (2026).
+    CVaR-Calibrated path approach developed by V. Collado, P. Díaz-Cachinero
+    and R. Mínguez (2026), https://doi.org/10.1016/j.ress.2026.114141
     
 
     Parameters

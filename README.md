@@ -2,7 +2,7 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25493942.svg)](https://doi.org/10.5281/zenodo.25493942)
 
-This repository contains the code used in the paper:  **"A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity"**. Link to the preprint: https://e-archivo.uc3m.es/entities/publication/c632e253-ed20-4bc4-b719-673f5fb512e3
+This repository contains the code used in the paper:  **"A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity"**. Published in *Reliability Engineering & System Safety* (2026), article: https://doi.org/10.1016/j.ress.2026.114141
 
 The framework implements several iterative root-finding methodologies to solve chance-constrained optimization problems reformulated via Conditional Value-at-Risk (CVaR).
 
@@ -102,7 +102,7 @@ SAA has a limit of 10 hours per instance. Solutions that reach it may change bet
 
 ## Reproducing the figures and tables
 
-Run `analysis.ipynb`. It reads the published results, so the experiments do not have to be repeated. Problems 1, 2 and 3 take less than a minute each, and Problem 4 about 17 minutes. Figures are saved in `simulations/figures/`.
+Run `analysis.ipynb`. It reads the published results, so the experiments do not have to be repeated. Problems 1, 2 and 3 take less than a minute each, and Problem 4 between 10 and 20 minutes. Figures are saved in `simulations/figures/`.
 
 Two variables in the second code cell change this behaviour:
 
@@ -113,9 +113,18 @@ Two variables in the second code cell change this behaviour:
 
 ## Citation
 
-If you find this repository useful, please cite it as:
+If you find this repository useful, please cite the paper and the code:
 
 ```latex
+  @article{Collado2026CVaRCC,
+    author = {Víctor Collado and Pablo Diaz-Cachinero and Roberto Mínguez},
+    title = {A CVaR-calibrated convex framework for scenario-based reliability optimization: Controlling failure probability and failure severity},
+    journal = {Reliability Engineering \& System Safety},
+    year = {2026},
+    pages = {114141},
+    doi = {10.1016/j.ress.2026.114141}
+  }
+
   @misc{2026CVaRCC,
     author = {Víctor Collado and Pablo Diaz-Cachinero and Roberto Mínguez},
     title = {Code: A CVaR-calibrated convex framework for scenario-based reliability optimization: controlling failure probability and failure severity},
